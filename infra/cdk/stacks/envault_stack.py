@@ -285,6 +285,9 @@ class EnvaultStack(Stack):
             encryption=s3.BucketEncryption.S3_MANAGED,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             enforce_ssl=True,
+            # ObjectWriter: CDK grants the S3 log-delivery group via the
+            # LogDeliveryWrite ACL, which BucketOwnerEnforced (no ACLs) rejects.
+            # The data bucket below is BucketOwnerEnforced.
             removal_policy=RemovalPolicy.RETAIN,
             lifecycle_rules=[
                 s3.LifecycleRule(
@@ -305,6 +308,7 @@ class EnvaultStack(Stack):
             bucket_key_enabled=True,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
             enforce_ssl=True,
+            object_ownership=s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
             server_access_logs_bucket=access_logs_bucket,
             server_access_logs_prefix="envault-access-logs/",
             removal_policy=RemovalPolicy.RETAIN,
@@ -324,6 +328,24 @@ class EnvaultStack(Stack):
         # S3 namespace. Both naming properties are create-only, so stacks that
         # already exist set keep_generated_bucket_names=true to keep their
         # buckets (see the class docstring).
+        # The bucket default is SSE-KMS, but a PutObject that omits the header
+        # or asks for AES256 would still be accepted without this deny. The CLI
+        # always sends SSE-KMS; the deny makes that the only accepted path.
+        bucket.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="DenyUnencryptedObjectUploads",
+                effect=iam.Effect.DENY,
+                principals=[iam.AnyPrincipal()],
+                actions=["s3:PutObject"],
+                resources=[bucket.arn_for_objects("encrypted/*")],
+                conditions={
+                    "StringNotEqualsIfExists": {
+                        "s3:x-amz-server-side-encryption": "aws:kms",
+                    }
+                },
+            )
+        )
+
         if keep_generated_bucket_names:
             cdk.Annotations.of(self).add_info(
                 "keep_generated_bucket_names=true: the S3 buckets keep their "
@@ -498,6 +520,7 @@ class EnvaultStack(Stack):
                         "sts:GetCallerIdentity does not support resource-level"
                         " authorization; Resource * is required by the API."
                         " Used only to attribute audit events to the caller."
+                        " This is the only Resource * on the policy."
                     ),
                     applies_to=["Resource::*"],
                 ),

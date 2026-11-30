@@ -546,6 +546,59 @@ def test_download_file_does_not_retry_missing_object(tmp_path: Path, no_retry_sl
     assert no_retry_sleep == []
 
 
+@mock_aws
+def test_download_file_is_0600_from_creation(tmp_path: Path) -> None:
+    """The dest is never created at umask permissions then chmod'd."""
+    import os
+    import stat
+
+    s3_client = boto3.client("s3", region_name=REGION)
+    _create_versioned_bucket(s3_client)
+    s3_client.put_object(Bucket=BUCKET, Key="encrypted/aa/file.enc", Body=b"ciphertext")
+    store = S3Store(bucket=BUCKET, region=REGION)
+    out = tmp_path / "file.enc"
+    previous = os.umask(0)
+    try:
+        store.download_file("encrypted/aa/file.enc", out, allow_latest=True)
+    finally:
+        os.umask(previous)
+    assert out.read_bytes() == b"ciphertext"
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    assert list(tmp_path.glob("*.s3part")) == []
+
+
+@mock_aws
+def test_download_file_failure_leaves_existing_destination(tmp_path: Path) -> None:
+    from botocore.exceptions import ClientError
+
+    s3_client = boto3.client("s3", region_name=REGION)
+    _create_versioned_bucket(s3_client)
+    store = S3Store(bucket=BUCKET, region=REGION)
+    dest = tmp_path / "file.enc"
+    dest.write_bytes(b"keep me")
+    with pytest.raises(ClientError):
+        store.download_file("encrypted/missing.encrypted", dest, allow_latest=True)
+    assert dest.read_bytes() == b"keep me"
+
+
+@mock_aws
+def test_download_file_refuses_symlink_destination(tmp_path: Path) -> None:
+    from envault.exceptions import EnvaultError
+
+    s3_client = boto3.client("s3", region_name=REGION)
+    _create_versioned_bucket(s3_client)
+    s3_client.put_object(Bucket=BUCKET, Key="encrypted/aa/file.enc", Body=b"ciphertext")
+    store = S3Store(bucket=BUCKET, region=REGION)
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep me")
+    dest = tmp_path / "file.enc"
+    dest.symlink_to(victim)
+    with pytest.raises(EnvaultError, match="symbolic link"):
+        store.download_file("encrypted/aa/file.enc", dest, allow_latest=True)
+    assert victim.read_bytes() == b"keep me"
+    assert dest.is_symlink()
+
+
 # ---------------------------------------------------------------------------
 # M4: keys written by the legacy `aws s3 sync ../encrypted s3://$BUCKET/encrypted`
 # ---------------------------------------------------------------------------

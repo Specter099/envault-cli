@@ -154,6 +154,31 @@ def _ttl_epoch(days: int) -> int:
     return int(time.time()) + days * 86400
 
 
+def _event_item(
+    record: FileRecord,
+    *,
+    operation: str,
+    correlation_id: str,
+    audit_ttl_days: int,
+    now: str,
+    unique_suffix: str,
+    principal_arn: str,
+) -> dict[str, Any]:
+    """One EVENT item, out of the sparse state-index, with TTL and a unique SK."""
+    sk = f"{EVENT_PREFIX}{now}#{operation}#{unique_suffix}"
+    item = record.to_dynamo_item(sk=sk)
+    item["operation"] = operation
+    item["correlation_id"] = correlation_id
+    item["principal_arn"] = principal_arn
+    # Stored under a different name so events stay out of the sparse
+    # state-index: otherwise every state/filename lookup, rotate-key and
+    # dashboard query reads (and pays for) the entire audit history.
+    item["record_state"] = item.pop("current_state")
+    item["date"] = _today_str()
+    item["ttl"] = _ttl_epoch(audit_ttl_days)
+    return item
+
+
 class StateStore:
     """DynamoDB-backed state store for envault file records.
 
@@ -300,6 +325,97 @@ class StateStore:
             record, operation, correlation_id, audit_ttl_days, now, unique_suffix, principal_arn
         )
 
+    def put_migrated_record(
+        self,
+        record: FileRecord,
+        *,
+        correlation_id: str,
+        audit_ttl_days: int = 365,
+        principal_arn: str = "",
+        operation: str = "ENCRYPT",
+    ) -> None:
+        """Insert CURRENT and its ENCRYPT event in one transaction.
+
+        Either both rows land or neither does: a failed event write cannot leave
+        a CURRENT row that a retry then skips (``StateConflictError``) with no
+        audit event. Insert-only on CURRENT (``attribute_not_exists(PK)``).
+
+        Args:
+            record: The file record to import.
+            correlation_id: Groups the event with this migrate invocation.
+            audit_ttl_days: Retention before DynamoDB TTL expires the event.
+            principal_arn: Self-reported caller (see :meth:`put_event`).
+            operation: Event operation; migrate writes ENCRYPT.
+
+        Raises:
+            StateConflictError: A CURRENT row for this identifier already exists
+                (and is not this call's own lost reply).
+        """
+        record.last_updated = _now_iso()
+        unique_suffix = uuid.uuid4().hex[:8]
+        current_item = record.to_dynamo_item(sk=CURRENT)
+        event_item = _event_item(
+            record,
+            operation=operation,
+            correlation_id=correlation_id,
+            audit_ttl_days=audit_ttl_days,
+            now=record.last_updated,
+            unique_suffix=unique_suffix,
+            principal_arn=principal_arn,
+        )
+        self._put_migrated_items(current_item, event_item)
+
+    @aws_retry(never=(StateConflictError,))
+    def _put_migrated_items(self, current_item: dict[str, Any], event_item: dict[str, Any]) -> None:
+        """TransactWrite of a fully built CURRENT + EVENT pair (retry loop)."""
+        table_name = self._table.table_name
+        try:
+            # Native Python items: this client is the resource's, so boto3's
+            # DynamoDB transformer serializes them (and drops empty strings)
+            # the same way Table.put_item does. A second TypeSerializer pass
+            # would wrap maps twice and fail.
+            self._table.meta.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Put": {
+                            "TableName": table_name,
+                            "Item": current_item,
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": table_name,
+                            "Item": event_item,
+                            "ConditionExpression": "attribute_not_exists(SK)",
+                        }
+                    },
+                ]
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "TransactionCanceledException":
+                raise
+            reasons = exc.response.get("CancellationReasons") or []
+            current_failed = bool(reasons) and reasons[0].get("Code") == "ConditionalCheckFailed"
+            if current_failed:
+                if self._stored_item_equals(current_item) and self._stored_item_equals(event_item):
+                    logger.debug(
+                        "migrated record already applied by an earlier attempt",
+                        extra={"last_updated": current_item["last_updated"]},
+                    )
+                    return
+                raise StateConflictError(
+                    f"Concurrent modification detected for "
+                    f"{str(current_item['PK']).removeprefix(FILE_PREFIX)[:16]}... "
+                    "(expected a new CURRENT row). Another process may have "
+                    "imported this record."
+                ) from exc
+            raise
+        logger.debug(
+            "put_migrated_record",
+            extra={"file_id": str(current_item["PK"]).removeprefix(FILE_PREFIX)[:16]},
+        )
+
     @aws_retry()
     def _put_event_inner(
         self,
@@ -312,17 +428,15 @@ class StateStore:
         principal_arn: str = "",
     ) -> None:
         """Inner retry loop for put_event -- uses a fixed SK across retries."""
-        sk = f"{EVENT_PREFIX}{now}#{operation}#{unique_suffix}"
-        item = record.to_dynamo_item(sk=sk)
-        item["operation"] = operation
-        item["correlation_id"] = correlation_id
-        item["principal_arn"] = principal_arn
-        # Stored under a different name so events stay out of the sparse
-        # state-index: otherwise every state/filename lookup, rotate-key and
-        # dashboard query reads (and pays for) the entire audit history.
-        item["record_state"] = item.pop("current_state")
-        item["date"] = _today_str()
-        item["ttl"] = _ttl_epoch(audit_ttl_days)
+        item = _event_item(
+            record,
+            operation=operation,
+            correlation_id=correlation_id,
+            audit_ttl_days=audit_ttl_days,
+            now=now,
+            unique_suffix=unique_suffix,
+            principal_arn=principal_arn,
+        )
         try:
             # Append-only at envault's own write path: a retry or an SK collision
             # can never replace an existing event. This is a client-side
@@ -335,7 +449,9 @@ class StateStore:
                 # The SK carries a random suffix, so a collision means this exact
                 # write already landed and tenacity is retrying a call that in
                 # fact succeeded. Treat as done rather than failing the command.
-                logger.debug("event already recorded, skipping duplicate write", extra={"sk": sk})
+                logger.debug(
+                    "event already recorded, skipping duplicate write", extra={"sk": item["SK"]}
+                )
                 return
             raise
         logger.debug(
