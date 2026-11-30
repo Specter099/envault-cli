@@ -738,11 +738,8 @@ ruff check src/ tests/ infra/
 ruff format --check src/ tests/ infra/
 mypy src/envault/
 pip-audit
-pip-audit --disable-pip --require-hashes --ignore-vuln GHSA-464c-974j-9xm6 -r infra/cdk/requirements-ci.txt
+pip-audit --disable-pip --require-hashes -r infra/cdk/requirements-ci.txt
 ```
-
-The ignored advisory affects only aws-codebuild's S3 log settings in aws-cdk-lib < 2.253.0; the
-stack defines no CodeBuild project.
 
 After changing a dependency in `pyproject.toml`, regenerate the lock from the repository root
 with uv 0.13 or later (add `--upgrade` to move every package to the newest version the ranges
