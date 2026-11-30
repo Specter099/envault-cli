@@ -273,18 +273,20 @@ def test_best_effort_delete_never_writes_through_a_symlink_swapped_in_after_lsta
 
 def test_best_effort_delete_checks_the_inode_it_writes_to(tmp_path: Path) -> None:
     """A different file behind the write handle (swap after the probe) is never zeroed."""
-    import io
     from unittest.mock import patch
 
     staging = tmp_path / "staging"
     staging.write_bytes(SECRET)
     victim = tmp_path / "victim"
     victim.write_bytes(b"precious, not ours")
+    real_open = os.open
 
-    def open_the_victim_instead(self, *args, **kwargs):
-        return io.open(victim, *args, **kwargs)  # noqa: UP020 - Path.open stand-in
+    def open_the_victim_on_write(path, flags, *args, **kwargs):
+        if flags & os.O_RDWR:
+            return real_open(victim, flags, *args, **kwargs)
+        return real_open(path, flags, *args, **kwargs)
 
-    with patch.object(Path, "open", open_the_victim_instead):
+    with patch("envault.fileutils.os.open", open_the_victim_on_write):
         best_effort_delete(staging)
 
     assert victim.read_bytes() == b"precious, not ours"

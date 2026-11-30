@@ -605,7 +605,7 @@ def test_migrate_aws_errors_are_reported_per_record(legacy: Legacy) -> None:
     real = botocore.client.BaseClient._make_api_call
 
     def deny_put(self, op, kwargs):  # type: ignore[no-untyped-def]
-        if op == "PutItem":
+        if op in ("PutItem", "TransactWriteItems"):
             raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, op)
         return real(self, op, kwargs)
 
@@ -752,3 +752,43 @@ def test_migrate_null_header_is_a_per_record_error(legacy: Legacy) -> None:
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert "no header" in result.output
     assert set(legacy.records()) == {"sub/beta.txt"}
+
+
+@pytest.mark.parametrize("value", [None, [], "", "not-an-object"])
+def test_migrate_invalid_encryption_context_is_a_per_record_error(
+    legacy: Legacy, value: object
+) -> None:
+    entry = legacy.entry("alpha.txt")
+    entry["header"]["encryption_context"] = value
+    legacy.write_lines(entry, legacy.entry("sub/beta.txt"))
+
+    result = _migrate(legacy)
+
+    assert result.exit_code == 1
+    assert "encryption_context" in result.output
+    assert set(legacy.records()) == {"sub/beta.txt"}
+
+
+def test_migrate_sdk_only_encryption_context_is_a_per_record_error(legacy: Legacy) -> None:
+    entry = legacy.entry("alpha.txt")
+    entry["header"]["encryption_context"] = {
+        "aws-crypto-public-key": entry["header"]["encryption_context"]["aws-crypto-public-key"]
+    }
+    legacy.write_lines(entry, legacy.entry("sub/beta.txt"))
+
+    result = _migrate(legacy)
+
+    assert result.exit_code == 1
+    assert "application keys" in result.output
+    assert set(legacy.records()) == {"sub/beta.txt"}
+
+
+def test_migrate_refuses_symlink_from_path(legacy: Legacy, tmp_path: pathlib.Path) -> None:
+    link = tmp_path / "output.json"
+    link.symlink_to(legacy.output_json)
+
+    result = CliRunner().invoke(main, ["migrate", str(link)], env=legacy.env)
+
+    assert result.exit_code == 1, result.output
+    assert "symbolic link" in result.output
+    assert legacy.records() == {}

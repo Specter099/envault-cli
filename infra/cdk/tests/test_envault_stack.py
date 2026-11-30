@@ -243,6 +243,34 @@ def test_every_alarm_on_ops_topic_matches_the_policy_source_arn(
 
 
 # --------------------------------------------------------------------------- #
+# Bucket hardening                                                            #
+# --------------------------------------------------------------------------- #
+
+
+def test_data_bucket_enforces_bucket_owner_object_ownership(template: dict[str, Any]) -> None:
+    data = resources(template, "AWS::S3::Bucket")[DATA_BUCKET]
+    rules = data["Properties"]["OwnershipControls"]["Rules"]
+    assert rules == [{"ObjectOwnership": "BucketOwnerEnforced"}]
+
+
+def test_data_bucket_denies_put_object_unless_sse_kms(template: dict[str, Any]) -> None:
+    policies = resources(template, "AWS::S3::BucketPolicy")
+    statements = [
+        statement
+        for policy in policies.values()
+        for statement in as_list(policy["Properties"]["PolicyDocument"]["Statement"])
+        if statement.get("Sid") == "DenyUnencryptedObjectUploads"
+    ]
+    assert len(statements) == 1, statements
+    deny = statements[0]
+    assert deny["Effect"] == "Deny"
+    assert as_list(deny["Action"]) == ["s3:PutObject"]
+    assert deny["Condition"] == {
+        "StringNotEqualsIfExists": {"s3:x-amz-server-side-encryption": "aws:kms"}
+    }
+
+
+# --------------------------------------------------------------------------- #
 # L9: bucket names                                                            #
 # --------------------------------------------------------------------------- #
 
