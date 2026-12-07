@@ -1,18 +1,22 @@
 # Security Audit — envault-cli
 
-**Review:** 2026-11-30 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
-**Remediated:** this PR
-**Full record:** [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md)
+**Review:** 2026-12-07 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
+**Remediated:** this PR (re-lands 2026-11-30 #138, which CI could not synth, plus lock and
+legacy-script follow-ups)
+**Full record:** [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md)
+**Previous weekly:** [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md)
 **Previous full review:** 2026-11-14 / 0.3.0, [below](#previous-review-2026-11-14--030) and
 [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md)
 
 ---
 
-## Weekly (2026-11-30)
+## Weekly (2026-12-07)
 
-Static review of application code, CDK, CI, pre-commit, and manifests. No Critical or new
-High. Nine Medium, six Low, one Informational — all remediable items are in this PR.
-0.2.0 weekly drafts #110–#130 were **not** re-landed.
+Static review of application code, CDK, CI, pre-commit, legacy `code/`, and manifests.
+No Critical or High. Last week's remediations (#138) were still unmerged: cdk-synth on
+`main` cannot install the hashed CDK lock (`aws-cdk-lib==2.278.0` vs
+`aws-cdk-cloud-assembly-schema==52.2.0`). This PR re-lands those remediations, repairs
+the lock, and adds two follow-ups. 0.2.0 weekly drafts #110–#130 were **not** re-landed.
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
@@ -24,21 +28,32 @@ High. Nine Medium, six Low, one Informational — all remediable items are in th
 | W-M6 | Medium | Data bucket did not enforce bucket-owner object ownership | Fixed |
 | W-M7 | Medium | PutObject without SSE-KMS was accepted | Fixed |
 | W-M8 | Medium | Pre-commit hooks were tag-pinned, not SHA-pinned | Fixed |
-| W-M9 | Medium | IAM5 STS suppression did not match `Resource::*` | Fixed |
+| W-M10 | Medium | CDK lock uninstallable; cdk-synth / cdk-nag red on `main` | Fixed |
 | W-L1 | Low | ISO partitions failed closed as `aws` | Fixed |
 | W-L2 | Low | Encrypt client omitted `max_encrypted_data_keys=1` | Fixed |
 | W-L3 | Low | `rotate-key` created temps before validating the record | Fixed |
 | W-L4 | Low | `actions/checkout` persisted credentials | Fixed |
 | W-L5 | Low | `migrate --dry-run` still built a `StateStore` | Fixed |
+| W-L6 | Low | Legacy `encrypt.conf` omitted `--max-encrypted-data-keys 1` | Fixed |
 | W-I1 | Info | Stale pip-audit ignore for GHSA-464c-974j-9xm6 | Fixed |
+| W-I2 | Info | Python 3.10 is past end of life; CI still tests it | Documented |
+
+W-M9 from 2026-11-30 (IAM5 STS `applies_to Resource::*`) was already correct on 0.3.0.
 
 Residuals unchanged: `exec` inherits AWS credentials (H-C, accepted); L2 `kms.Key` root
 `kms:*` (M-B; do not switch live keys to `CfnKey`); GSI `ALL`; access-logs S3-managed SSE
 and ObjectWriter (log-delivery ACL); no MFA Delete; client-side audit (L8); legacy SHA-256
-rows; GenerateMac/VerifyMac oracles; name lookups trust the table.
+rows; GenerateMac/VerifyMac oracles; name lookups trust the table; Python 3.10 EOL (W-I2).
 
-**Counts.** This week: 0 Critical, 0 High, 9 Medium, 6 Low, 1 Info (16). After this PR:
-16 fixed. Earlier open residuals: unchanged.
+**Counts.** This week: 0 Critical, 0 High, 9 Medium, 6 Low, 2 Info. After this PR:
+16 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
+
+---
+
+## Previous weekly (2026-11-30)
+
+Full record: [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md).
+Its remediations are in this PR (they could not land while cdk-synth was red).
 
 ---
 
@@ -161,8 +176,8 @@ preparation: P2 documented; P1, P3 and P4 fixed. Previous audit's open findings:
 - **exec's last window**: a stop signal that arrives after envault's last check and before
   `execve` kills envault by its default action, without Python cleanup and after the ACCESS
   event was written; the command does not start. The race was not reproduced.
-- **ISO partitions**: only `us-gov-` and `cn-` regions map to their partitions; in an `aws-iso*`
-  region decryption and the identifier-key check refuse (fail closed).
+- **ISO partitions**: `us-iso-` / `us-isob-` / `us-isof-` / `eu-isoe-` now map (W-L1);
+  an unlisted prefix still maps to `aws` and fail-closes against another partition.
 - **Moto-only assumptions**: GenerateMac returning the key ARN, VerifyMac's mismatch error, S3
   conditional-write status codes, HeadObject checksums, DynamoDB consistent reads after a failed
   condition, and DynamoDB rejecting a GSI key of the wrong type were exercised against moto only.
@@ -230,7 +245,8 @@ reachable from the review environment); each is listed with the finding it affec
 
 ## Prior reports
 
-- [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md) — this week's weekly audit
+- [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md) — this week's weekly audit
+- [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md) — previous weekly audit
 - [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md) — 0.3.0 review in full
 - [docs/reviews/2026-09-21-weekly-security-audit.md](docs/reviews/2026-09-21-weekly-security-audit.md) — previous weekly
 - [docs/reviews/2026-07-26-deep-review.md](docs/reviews/2026-07-26-deep-review.md) — state-machine findings (mostly fixed in 0.2.0)
