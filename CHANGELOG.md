@@ -30,6 +30,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `rotate-key` validates the record before creating scratch files (W-L3).
 - CI and publish checkouts set `persist-credentials: false` (W-L4).
 - pip-audit no longer ignores GHSA-464c-974j-9xm6; the CDK lock is aws-cdk-lib 2.278.0 (W-I1).
+- The CDK CI lock pins `aws-cdk-cloud-assembly-schema==55.7.0`, which aws-cdk-lib 2.278.0
+  requires; cdk-synth and cdk-nag run again (W-M10).
+- Legacy `code/encrypt.conf` sets `--max-encrypted-data-keys 1`, matching `decrypt.conf`
+  and the Python encrypt client (W-L6).
 
 ## [0.3.0] - 2026-11-16
 
