@@ -9,6 +9,32 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Empty stored encryption context no longer matches any ciphertext header; content-addressed
+  rows must keep the four application keys, and `migrate` refuses SDK-only context (W-M1).
+- S3 downloads write into a sibling `.s3part` opened 0600 (`GetObject` into the mkstemp fd)
+  and refuse a symlink destination, so the dest is never created at umask permissions (W-M2).
+- `migrate` inserts CURRENT and its ENCRYPT event in one `TransactWriteItems`; dry-run does
+  not construct a DynamoDB client (W-M3, W-L5).
+- `decrypt_file` refuses a symlink destination before `mkstemp` and before `os.replace`, and
+  opens the ciphertext with `O_NOFOLLOW` (W-M4).
+- Best-effort overwrite opens the write handle with `O_NOFOLLOW | O_NONBLOCK` so a swapped
+  symlink is not followed and a FIFO does not hang the process (W-M5).
+- The data bucket enforces bucket-owner object ownership and denies `PutObject` on
+  `encrypted/*` unless SSE-KMS is in the request (W-M6, W-M7).
+- Pre-commit hooks are pinned to commit SHAs (W-M8).
+- cdk-nag's IAM5 suppression for `sts:GetCallerIdentity` matches `Resource::*` (W-M9).
+- ISO regions (`us-iso-`, `us-isob-`, `us-isof-`, `eu-isoe-`) map to their partitions (W-L1).
+- Encrypt sets `max_encrypted_data_keys=1`, matching decrypt (W-L2).
+- `rotate-key` validates the record before creating scratch files (W-L3).
+- CI and publish checkouts set `persist-credentials: false` (W-L4).
+- pip-audit no longer ignores GHSA-464c-974j-9xm6; the CDK lock is aws-cdk-lib 2.278.0 (W-I1).
+- The CDK CI lock pins `aws-cdk-cloud-assembly-schema==55.7.0`, which aws-cdk-lib 2.278.0
+  requires; cdk-synth and cdk-nag run again (W-M10).
+- Legacy `code/encrypt.conf` sets `--max-encrypted-data-keys 1`, matching `decrypt.conf`
+  and the Python encrypt client (W-L6).
+
 ## [0.3.0] - 2026-11-16
 
 The remediation release for the 2026-11-14 security review. IDs in parentheses are that

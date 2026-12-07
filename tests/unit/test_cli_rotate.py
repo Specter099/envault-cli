@@ -157,3 +157,22 @@ def test_rotate_key_state_write_failure_leaves_record_on_the_intact_old_object(
     assert orphan["old_kms_key"] == ALIAS
     assert orphan["new_kms_key"] == NEW_ALIAS
     assert _decrypts(env, tmp_path)
+
+
+def test_rotate_key_validates_the_record_before_creating_temps(
+    env: dict[str, str],
+) -> None:
+    """A poisoned S3 key must not leave 0600 temps from mkstemp."""
+    from envault.cli import _Scratch
+
+    record = _record()
+    boto3.resource("dynamodb", region_name=REGION).Table(TABLE).update_item(
+        Key={"PK": f"FILE#{record.file_id}", "SK": "CURRENT"},
+        UpdateExpression="SET s3_key = :k",
+        ExpressionAttributeValues={":k": "not-a-content-addressed-key"},
+    )
+    with patch.object(_Scratch, "file") as mktemp:
+        result = _run(env, "rotate-key", "--new-key-id", NEW_ALIAS)
+
+    assert result.exit_code == 1, result.output
+    mktemp.assert_not_called()

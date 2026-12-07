@@ -1,10 +1,69 @@
 # Security Audit — envault-cli
 
+**Review:** 2026-12-07 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
+**Remediated:** this PR (re-lands 2026-11-30 #138, which CI could not synth, plus lock and
+legacy-script follow-ups)
+**Full record:** [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md)
+**Previous weekly:** [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md)
+**Previous full review:** 2026-11-14 / 0.3.0, [below](#previous-review-2026-11-14--030) and
+[docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md)
+
+---
+
+## Weekly (2026-12-07)
+
+Static review of application code, CDK, CI, pre-commit, legacy `code/`, and manifests.
+No Critical or High. Last week's remediations (#138) were still unmerged: cdk-synth on
+`main` cannot install the hashed CDK lock (`aws-cdk-lib==2.278.0` vs
+`aws-cdk-cloud-assembly-schema==52.2.0`). This PR re-lands those remediations, repairs
+the lock, and adds two follow-ups. 0.2.0 weekly drafts #110–#130 were **not** re-landed.
+
+| ID | Severity | Finding | Status |
+|----|----------|---------|--------|
+| W-M1 | Medium | Empty stored encryption context subset-matches any header | Fixed |
+| W-M2 | Medium | `download_file` reopened the 0600 temp at umask permissions | Fixed |
+| W-M3 | Medium | `migrate` wrote CURRENT then the audit event | Fixed |
+| W-M4 | Medium | `decrypt_file` did not refuse a symlink dest before `mkstemp` | Fixed |
+| W-M5 | Medium | `_zero_fill` write open followed a swapped symlink | Fixed |
+| W-M6 | Medium | Data bucket did not enforce bucket-owner object ownership | Fixed |
+| W-M7 | Medium | PutObject without SSE-KMS was accepted | Fixed |
+| W-M8 | Medium | Pre-commit hooks were tag-pinned, not SHA-pinned | Fixed |
+| W-M10 | Medium | CDK lock uninstallable; cdk-synth / cdk-nag red on `main` | Fixed |
+| W-L1 | Low | ISO partitions failed closed as `aws` | Fixed |
+| W-L2 | Low | Encrypt client omitted `max_encrypted_data_keys=1` | Fixed |
+| W-L3 | Low | `rotate-key` created temps before validating the record | Fixed |
+| W-L4 | Low | `actions/checkout` persisted credentials | Fixed |
+| W-L5 | Low | `migrate --dry-run` still built a `StateStore` | Fixed |
+| W-L6 | Low | Legacy `encrypt.conf` omitted `--max-encrypted-data-keys 1` | Fixed |
+| W-I1 | Info | Stale pip-audit ignore for GHSA-464c-974j-9xm6 | Fixed |
+| W-I2 | Info | Python 3.10 is past end of life; CI still tests it | Documented |
+
+W-M9 from 2026-11-30 (IAM5 STS `applies_to Resource::*`) was already correct on 0.3.0.
+
+Residuals unchanged: `exec` inherits AWS credentials (H-C, accepted); L2 `kms.Key` root
+`kms:*` (M-B; do not switch live keys to `CfnKey`); GSI `ALL`; access-logs S3-managed SSE
+and ObjectWriter (log-delivery ACL); no MFA Delete; client-side audit (L8); legacy SHA-256
+rows; GenerateMac/VerifyMac oracles; name lookups trust the table; Python 3.10 EOL (W-I2).
+
+**Counts.** This week: 0 Critical, 0 High, 9 Medium, 6 Low, 2 Info. After this PR:
+16 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
+
+---
+
+## Previous weekly (2026-11-30)
+
+Full record: [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md).
+Its remediations are in this PR (they could not land while cdk-synth was red).
+
+---
+
+## Previous review (2026-11-14 / 0.3.0)
+
 **Review:** 2026-11-14 security review of `main` @ `a58ea77`
 **Remediated:** 2026-11-16, released as 0.3.0 (commits `faa0cb8` through `680fd77`)
 **Full record:** [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md)
 (scope, method, threat model, evidence, fixes, commits and verification)
-**Previous audit:** the 2026-09-21 weekly audit that this file held until now, moved unchanged to
+**Previous audit:** the 2026-09-21 weekly audit, in
 [docs/reviews/2026-09-21-weekly-security-audit.md](docs/reviews/2026-09-21-weekly-security-audit.md);
 its open findings are reconciled [below](#previous-audit-2026-09-21-open-findings-reconciled).
 
@@ -117,8 +176,8 @@ preparation: P2 documented; P1, P3 and P4 fixed. Previous audit's open findings:
 - **exec's last window**: a stop signal that arrives after envault's last check and before
   `execve` kills envault by its default action, without Python cleanup and after the ACCESS
   event was written; the command does not start. The race was not reproduced.
-- **ISO partitions**: only `us-gov-` and `cn-` regions map to their partitions; in an `aws-iso*`
-  region decryption and the identifier-key check refuse (fail closed).
+- **ISO partitions**: `us-iso-` / `us-isob-` / `us-isof-` / `eu-isoe-` now map (W-L1);
+  an unlisted prefix still maps to `aws` and fail-closes against another partition.
 - **Moto-only assumptions**: GenerateMac returning the key ARN, VerifyMac's mismatch error, S3
   conditional-write status codes, HeadObject checksums, DynamoDB consistent reads after a failed
   condition, and DynamoDB rejecting a GSI key of the wrong type were exercised against moto only.
@@ -156,10 +215,8 @@ reachable from the review environment); each is listed with the finding it affec
   `NagPackSuppression` objects naming the resources' logical IDs (`1022453`). Any new IAM
   wildcard needs its own scoped suppression.
 - **Ignored advisory GHSA-464c-974j-9xm6.** aws-cdk-lib before 2.253.0 inverts the `encrypted`
-  flag of aws-codebuild's `S3LoggingOptions`. The envault stack defines no CodeBuild project, so
-  it does not apply; CI ignores it when auditing the CDK lock (aws-cdk-lib 2.244.0). Drop the
-  ignore when aws-cdk-lib reaches 2.253.0; 2.256.0 would also offer typed bucket-namespace props
-  (it may need a newer aws-cdk CLI).
+  flag of aws-codebuild's `S3LoggingOptions`. The lock is aws-cdk-lib 2.278.0 and the stack
+  defines no CodeBuild project. The 2026-11-30 weekly dropped the pip-audit ignore (W-I1).
 - **pip-audit residuals, development and CI only.** CI audits the locked environment on Python
   3.12, where it is clean. On 3.10 the lock pins filelock 4.1.0, with advisories fixed only in
   releases that need Python 3.11; 3.10 and 3.11 virtual environments also carry the setuptools
@@ -188,8 +245,10 @@ reachable from the review environment); each is listed with the finding it affec
 
 ## Prior reports
 
-- [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md) — this review in full
-- [docs/reviews/2026-09-21-weekly-security-audit.md](docs/reviews/2026-09-21-weekly-security-audit.md) — the previous content of this file
+- [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md) — this week's weekly audit
+- [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md) — previous weekly audit
+- [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md) — 0.3.0 review in full
+- [docs/reviews/2026-09-21-weekly-security-audit.md](docs/reviews/2026-09-21-weekly-security-audit.md) — previous weekly
 - [docs/reviews/2026-07-26-deep-review.md](docs/reviews/2026-07-26-deep-review.md) — state-machine findings (mostly fixed in 0.2.0)
 - [docs/plans/2026-03-03-security-audit-fixes.md](docs/plans/2026-03-03-security-audit-fixes.md) — original 25-item remediation plan
 - The 2026-03-04 CISO review of commit `5b575e9`, which this file held before 2026-09-21, is in
