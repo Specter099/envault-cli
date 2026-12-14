@@ -146,7 +146,10 @@ jobs:
 
       - name: Install CDK dependencies
         run: |
-          npm install -g aws-cdk@2.1113.0
+          # 2.1149.0 is the first CLI that reads cloud-assembly-schema 55.x
+          # (aws-cdk-lib 2.278.0). 2.1113.0 maxes out at 53.x; 2.1150.0
+          # requires schema >=56, which this library does not produce.
+          npm install -g aws-cdk@2.1149.0
           python -m pip install --require-hashes --only-binary :all: -r infra/cdk/requirements-ci.txt
           python -m pip check
 

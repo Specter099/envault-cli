@@ -605,7 +605,7 @@ rules at synth, that provisions:
 cd infra/cdk
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-npm install -g aws-cdk@2.1113.0      # the CLI version CI uses
+npm install -g aws-cdk@2.1149.0      # the CLI version CI uses (schema 55.x)
 cdk diff                             # an existing stack: see the warning below
 cdk deploy --parameters AlertEmailParam=<alert email address>
 ```
@@ -751,10 +751,11 @@ uv pip compile pyproject.toml --extra dev --universal --python-version 3.10 --ge
 
 The CDK job uses its own lock, `infra/cdk/requirements-ci.txt` (generated for Python 3.12 on
 Linux from `requirements-dev.txt`, which has its regeneration command), and the aws-cdk CLI
-2.1113.0. The assertion tests in `infra/cdk/tests` are not collected by `pytest tests/unit`:
+2.1149.0 (the first CLI that reads cloud-assembly-schema 55.x produced by aws-cdk-lib
+2.278.0). The assertion tests in `infra/cdk/tests` are not collected by `pytest tests/unit`:
 
 ```bash
-npm install -g aws-cdk@2.1113.0
+npm install -g aws-cdk@2.1149.0
 cd infra/cdk
 python -m venv .venv      # its own venv: the CDK lock's pins differ from requirements/dev.txt
 .venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements-ci.txt

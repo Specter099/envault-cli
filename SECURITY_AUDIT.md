@@ -1,22 +1,22 @@
 # Security Audit — envault-cli
 
-**Review:** 2026-12-07 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
-**Remediated:** this PR (re-lands 2026-11-30 #138, which CI could not synth, plus lock and
-legacy-script follow-ups)
-**Full record:** [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md)
-**Previous weekly:** [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md)
+**Review:** 2026-12-14 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
+**Remediated:** this PR (re-lands 2026-11-30 #138 and 2026-12-07 #141, plus CLI and
+filelock follow-ups so cdk-synth and pip-audit are green)
+**Full record:** [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md)
+**Previous weekly:** [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md)
 **Previous full review:** 2026-11-14 / 0.3.0, [below](#previous-review-2026-11-14--030) and
 [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md)
 
 ---
 
-## Weekly (2026-12-07)
+## Weekly (2026-12-14)
 
 Static review of application code, CDK, CI, pre-commit, legacy `code/`, and manifests.
-No Critical or High. Last week's remediations (#138) were still unmerged: cdk-synth on
-`main` cannot install the hashed CDK lock (`aws-cdk-lib==2.278.0` vs
-`aws-cdk-cloud-assembly-schema==52.2.0`). This PR re-lands those remediations, repairs
-the lock, and adds two follow-ups. 0.2.0 weekly drafts #110–#130 were **not** re-landed.
+No Critical or High. `main` is still `922a4a7`. Last two weeklies (#138, #141) were still
+unmerged: #141's unit tests passed, but cdk-synth failed (CLI 2.1113.0 cannot read schema
+55.0.0) and pip-audit failed (filelock 4.2.10). This PR re-lands those remediations and
+closes both CI gaps. 0.2.0 weekly drafts #110–#130 were **not** re-landed.
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
@@ -28,7 +28,9 @@ the lock, and adds two follow-ups. 0.2.0 weekly drafts #110–#130 were **not** 
 | W-M6 | Medium | Data bucket did not enforce bucket-owner object ownership | Fixed |
 | W-M7 | Medium | PutObject without SSE-KMS was accepted | Fixed |
 | W-M8 | Medium | Pre-commit hooks were tag-pinned, not SHA-pinned | Fixed |
-| W-M10 | Medium | CDK lock uninstallable; cdk-synth / cdk-nag red on `main` | Fixed |
+| W-M10 | Medium | CDK lock uninstallable; pip install of cdk-synth red on `main` | Fixed |
+| W-M11 | Medium | aws-cdk CLI 2.1113.0 cannot synth schema 55 (needs 2.1149.0) | Fixed |
+| W-M12 | Medium | filelock 4.2.10 fails pip-audit on Python 3.11+ | Fixed |
 | W-L1 | Low | ISO partitions failed closed as `aws` | Fixed |
 | W-L2 | Low | Encrypt client omitted `max_encrypted_data_keys=1` | Fixed |
 | W-L3 | Low | `rotate-key` created temps before validating the record | Fixed |
@@ -43,12 +45,20 @@ W-M9 from 2026-11-30 (IAM5 STS `applies_to Resource::*`) was already correct on 
 Residuals unchanged: `exec` inherits AWS credentials (H-C, accepted); L2 `kms.Key` root
 `kms:*` (M-B; do not switch live keys to `CfnKey`); GSI `ALL`; access-logs S3-managed SSE
 and ObjectWriter (log-delivery ACL); no MFA Delete; client-side audit (L8); legacy SHA-256
-rows; GenerateMac/VerifyMac oracles; name lookups trust the table; Python 3.10 EOL (W-I2).
+rows; GenerateMac/VerifyMac oracles; name lookups trust the table; Python 3.10 EOL (W-I2)
+and its filelock 4.1.0 pin; W-M7 requires SSE-KMS but not a specific key id (clients send
+aliases).
 
-**Counts.** This week: 0 Critical, 0 High, 9 Medium, 6 Low, 2 Info. After this PR:
-16 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
+**Counts.** This week: 0 Critical, 0 High, 11 Medium, 6 Low, 2 Info. After this PR:
+18 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
 
 ---
+
+## Previous weekly (2026-12-07)
+
+Full record: [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md).
+Its remediations are in this PR. W-M10 (schema 55.7.0 pin) was necessary but not sufficient:
+synth still needed CLI 2.1149.0 (W-M11).
 
 ## Previous weekly (2026-11-30)
 

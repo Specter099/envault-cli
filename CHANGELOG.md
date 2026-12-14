@@ -32,6 +32,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - pip-audit no longer ignores GHSA-464c-974j-9xm6; the CDK lock is aws-cdk-lib 2.278.0 (W-I1).
 - The CDK CI lock pins `aws-cdk-cloud-assembly-schema==55.7.0`, which aws-cdk-lib 2.278.0
   requires; cdk-synth and cdk-nag run again (W-M10).
+- The aws-cdk CLI used by CI and the README is 2.1149.0, the first release that reads
+  cloud-assembly-schema 55.x; 2.1113.0 maxes out at 53.x and cannot synth this library
+  (W-M11).
+- The hashed dev lock pins filelock 4.3.0 on Python 3.11+ (pip-audit CVE-2026-144333
+  through CVE-2026-144405). 3.10 stays on 4.1.0: 4.3.0 needs Python 3.11 (W-M12).
 - Legacy `code/encrypt.conf` sets `--max-encrypted-data-keys 1`, matching `decrypt.conf`
   and the Python encrypt client (W-L6).
 
