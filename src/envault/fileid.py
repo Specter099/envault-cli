@@ -63,8 +63,6 @@ ID_SCHEMES = frozenset({ID_SCHEME_SHA256, ID_SCHEME_HMAC_SHA256})
 
 #: The KMS MAC algorithm of :data:`ID_SCHEME_HMAC_SHA256` (an HMAC_256 key's only one).
 MAC_ALGORITHM = "HMAC_SHA_256"
-#: Identifiers of both schemes: 64 lowercase hex characters.
-FILE_ID_HEX_LENGTH = 64
 
 _DIGEST_BYTES = 32
 _FILE_ID_RE = re.compile(r"[0-9a-f]{64}")
