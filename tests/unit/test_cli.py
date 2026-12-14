@@ -188,13 +188,20 @@ def test_best_effort_delete_logs_warning_on_oserror(
 ) -> None:
     """_best_effort_delete must log a warning if overwrite fails with OSError."""
     import logging
+    import os
     from unittest.mock import patch
 
     p = tmp_path / "readonly.bin"
     p.write_bytes(b"data")
+    real_open = os.open
+
+    def fail_write(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        if flags & os.O_RDWR:
+            raise OSError("Permission denied")
+        return real_open(path, flags, *args, **kwargs)
 
     with (
-        patch.object(Path, "open", side_effect=OSError("Permission denied")),
+        patch("envault.fileutils.os.open", fail_write),
         caplog.at_level(logging.WARNING, logger="envault.fileutils"),
     ):
         _best_effort_delete(p)
