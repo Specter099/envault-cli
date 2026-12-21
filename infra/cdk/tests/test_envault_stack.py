@@ -510,6 +510,18 @@ def test_additional_kms_key_arns_never_reach_the_mac_grant(tmp_path: Path) -> No
     assert as_list(grant["Resource"]) == [{"Fn::GetAtt": [ID_KEY, "Arn"]}]
 
 
+def test_user_policy_allows_transact_write_items(template: dict[str, Any]) -> None:
+    """migrate's TransactWriteItems is a distinct IAM action from PutItem."""
+    statement = managed_policy_statements(template)["DynamoDBStateAccess"]
+    actions = as_list(statement["Action"])
+    assert "dynamodb:TransactWriteItems" in actions
+    assert "dynamodb:PutItem" in actions
+    # Underlying Delete/Update stay ungated: a TransactWrite of those would
+    # still need dynamodb:DeleteItem / dynamodb:UpdateItem, which we do not grant.
+    assert "dynamodb:DeleteItem" not in actions
+    assert "dynamodb:UpdateItem" not in actions
+
+
 def test_id_key_needs_no_cdk_nag_waiver(template: dict[str, Any]) -> None:
     """cdk-nag's KMS5 (rotation) covers symmetric keys only: nothing is suppressed for it."""
     key = resources(template, "AWS::KMS::Key")[ID_KEY]

@@ -1,22 +1,23 @@
 # Security Audit — envault-cli
 
-**Review:** 2026-12-14 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
-**Remediated:** this PR (re-lands 2026-11-30 #138 and 2026-12-07 #141, plus CLI and
-filelock follow-ups so cdk-synth and pip-audit are green)
-**Full record:** [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md)
-**Previous weekly:** [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md)
+**Review:** 2026-12-21 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
+**Remediated:** this PR (re-lands 2026-11-30 #138, 2026-12-07 #141, and 2026-12-14 #143,
+plus TransactWriteItems on the user policy and legacy-script SSE-KMS / partition fixes)
+**Full record:** [docs/reviews/2026-12-21-weekly-security-audit.md](docs/reviews/2026-12-21-weekly-security-audit.md)
+**Previous weekly:** [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md)
 **Previous full review:** 2026-11-14 / 0.3.0, [below](#previous-review-2026-11-14--030) and
 [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md)
 
 ---
 
-## Weekly (2026-12-14)
+## Weekly (2026-12-21)
 
 Static review of application code, CDK, CI, pre-commit, legacy `code/`, and manifests.
-No Critical or High. `main` is still `922a4a7`. Last two weeklies (#138, #141) were still
-unmerged: #141's unit tests passed, but cdk-synth failed (CLI 2.1113.0 cannot read schema
-55.0.0) and pip-audit failed (filelock 4.2.10). This PR re-lands those remediations and
-closes both CI gaps. 0.2.0 weekly drafts #110–#130 were **not** re-landed.
+No Critical or High. `main` is still `922a4a7`. Last three weeklies (#138, #141, #143)
+were still unmerged. #143's migrate TransactWrite would be denied by the stack policy
+(`dynamodb:TransactWriteItems` was missing). This PR re-lands those remediations, adds
+that grant, and hardens the deprecated shell scripts. 0.2.0 weekly drafts #110–#130
+were **not** re-landed.
 
 | ID | Severity | Finding | Status |
 |----|----------|---------|--------|
@@ -31,12 +32,15 @@ closes both CI gaps. 0.2.0 weekly drafts #110–#130 were **not** re-landed.
 | W-M10 | Medium | CDK lock uninstallable; pip install of cdk-synth red on `main` | Fixed |
 | W-M11 | Medium | aws-cdk CLI 2.1113.0 cannot synth schema 55 (needs 2.1149.0) | Fixed |
 | W-M12 | Medium | filelock 4.2.10 fails pip-audit on Python 3.11+ | Fixed |
+| W-M13 | Medium | User policy omitted `dynamodb:TransactWriteItems` (migrate) | Fixed |
 | W-L1 | Low | ISO partitions failed closed as `aws` | Fixed |
 | W-L2 | Low | Encrypt client omitted `max_encrypted_data_keys=1` | Fixed |
 | W-L3 | Low | `rotate-key` created temps before validating the record | Fixed |
 | W-L4 | Low | `actions/checkout` persisted credentials | Fixed |
 | W-L5 | Low | `migrate --dry-run` still built a `StateStore` | Fixed |
 | W-L6 | Low | Legacy `encrypt.conf` omitted `--max-encrypted-data-keys 1` | Fixed |
+| W-L7 | Low | Legacy `encrypt.sh` synced without SSE-KMS | Fixed |
+| W-L8 | Low | Legacy `decrypt.sh` hardcoded `discovery-partition=aws` | Fixed |
 | W-I1 | Info | Stale pip-audit ignore for GHSA-464c-974j-9xm6 | Fixed |
 | W-I2 | Info | Python 3.10 is past end of life; CI still tests it | Documented |
 
@@ -49,10 +53,16 @@ rows; GenerateMac/VerifyMac oracles; name lookups trust the table; Python 3.10 E
 and its filelock 4.1.0 pin; W-M7 requires SSE-KMS but not a specific key id (clients send
 aliases).
 
-**Counts.** This week: 0 Critical, 0 High, 11 Medium, 6 Low, 2 Info. After this PR:
-18 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
+**Counts.** This week: 0 Critical, 0 High, 12 Medium, 8 Low, 2 Info. After this PR:
+20 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
 
 ---
+
+## Previous weekly (2026-12-14)
+
+Full record: [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md).
+Its remediations are in this PR. W-M3 was incomplete without W-M13
+(`dynamodb:TransactWriteItems` on the user policy).
 
 ## Previous weekly (2026-12-07)
 

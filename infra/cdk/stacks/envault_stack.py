@@ -470,6 +470,10 @@ class EnvaultStack(Stack):
                     sid="DynamoDBStateAccess",
                     actions=[
                         "dynamodb:PutItem",
+                        # migrate writes CURRENT+EVENT in one TransactWriteItems.
+                        # IAM treats that API as a distinct action from PutItem;
+                        # AWS still authorizes each Put against dynamodb:PutItem.
+                        "dynamodb:TransactWriteItems",
                         "dynamodb:GetItem",
                         "dynamodb:Query",
                     ],

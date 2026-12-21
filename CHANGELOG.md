@@ -39,6 +39,13 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through CVE-2026-144405). 3.10 stays on 4.1.0: 4.3.0 needs Python 3.11 (W-M12).
 - Legacy `code/encrypt.conf` sets `--max-encrypted-data-keys 1`, matching `decrypt.conf`
   and the Python encrypt client (W-L6).
+- The user policy grants `dynamodb:TransactWriteItems` so migrate's atomic CURRENT+EVENT
+  write is authorized without widening to `dynamodb:*` (W-M13). DeleteItem and UpdateItem
+  stay ungated.
+- Legacy `code/encrypt.sh` uploads with SSE-KMS (`KMS_KEY_ALIAS`, default `alias/s3_key`),
+  matching the data-bucket deny of unencrypted PutObject (W-L7).
+- Legacy `code/decrypt.sh` sets the discovery partition from the AWS region (GovCloud,
+  China, ISO), matching the Python CLI (W-L8).
 
 ## [0.3.0] - 2026-11-16
 
