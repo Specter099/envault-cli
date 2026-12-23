@@ -21,16 +21,28 @@ boto_config = BotoConfig(
 )
 
 
+# Longest prefixes first so ``us-isob-`` is not matched as ``us-iso-``.
+_PARTITION_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("us-gov-", "aws-us-gov"),
+    ("cn-", "aws-cn"),
+    ("us-isob-", "aws-iso-b"),
+    ("us-isof-", "aws-iso-f"),
+    ("us-iso-", "aws-iso"),
+    ("eu-isoe-", "aws-iso-e"),
+)
+
+
 def partition_for_region(region: str) -> str:
-    """The AWS partition of ``region``, so GovCloud and China are not excluded.
+    """The AWS partition of ``region``, so GovCloud, China and ISO are not excluded.
 
     Decryption trusts KMS keys only in this partition (and in the allowed
-    accounts), for data keys and identifier keys alike.
+    accounts), for data keys and identifier keys alike. Unknown prefixes map
+    to ``aws`` (fail-closed for an ISO region that is not listed: discovery
+    and the identifier-key check refuse the other partition).
     """
-    if region.startswith("us-gov-"):
-        return "aws-us-gov"
-    if region.startswith("cn-"):
-        return "aws-cn"
+    for prefix, partition in _PARTITION_PREFIXES:
+        if region.startswith(prefix):
+            return partition
     return "aws"
 
 

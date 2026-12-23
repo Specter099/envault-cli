@@ -8,6 +8,7 @@ import io
 import logging
 import os
 import re
+import tempfile
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -326,6 +327,11 @@ class S3Store:
         """
         self._require_version_id(s3_key, version_id, allow_latest)
         local_path.parent.mkdir(parents=True, exist_ok=True)
+        if local_path.is_symlink():
+            raise EnvaultError(
+                f"Refusing to download to {os.fspath(local_path)!r}: "
+                "destination is a symbolic link."
+            )
         extra_args: dict[str, str] = {}
         if version_id:
             extra_args["VersionId"] = version_id
@@ -334,13 +340,35 @@ class S3Store:
             "Downloading from S3",
             extra={"bucket": self._bucket, "key": s3_key, "version_id": version_id},
         )
-        self._s3.download_file(
-            self._bucket,
-            s3_key,
-            str(local_path),
-            ExtraArgs=extra_args if extra_args else None,
+        # mkstemp is 0600 from creation. boto3 download_file would reopen the
+        # path at umask permissions, so the body is written into this fd.
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            dir=local_path.parent, prefix=f".{local_path.name}.", suffix=".s3part"
         )
-        os.chmod(str(local_path), 0o600)
+        tmp_path = Path(tmp_name)
+        try:
+            os.fchmod(tmp_fd, 0o600)
+            get_kwargs: dict[str, Any] = {"Bucket": self._bucket, "Key": s3_key}
+            get_kwargs.update(extra_args)
+            response = self._s3.get_object(**get_kwargs)
+            with os.fdopen(tmp_fd, "wb") as out:
+                tmp_fd = -1
+                body = response["Body"]
+                while True:
+                    chunk = body.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp_path, local_path)
+        finally:
+            if tmp_fd >= 0:
+                try:
+                    os.close(tmp_fd)
+                except OSError:
+                    pass
+            tmp_path.unlink(missing_ok=True)
         logger.info("Download complete", extra={"local_path": str(local_path)})
 
     @staticmethod
