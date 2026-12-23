@@ -18,6 +18,8 @@ jobs:
         python-version: ["3.12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
@@ -50,12 +52,8 @@ jobs:
         run: |
           # The locked development/CI environment (pip-audit itself is locked).
           pip-audit
-          # The CDK toolchain lock. GHSA-464c-974j-9xm6: aws-cdk-lib < 2.253.0
-          # inverts the encrypted flag of aws-codebuild S3LoggingOptions; the
-          # envault stack defines no CodeBuild project. Drop this once
-          # aws-cdk-lib is >= 2.253.0.
-          pip-audit --disable-pip --require-hashes --ignore-vuln GHSA-464c-974j-9xm6 \
-            -r infra/cdk/requirements-ci.txt
+          # The CDK toolchain lock used by the cdk-synth job.
+          pip-audit --disable-pip --require-hashes -r infra/cdk/requirements-ci.txt
 
   build:
     name: Build distribution
@@ -65,6 +63,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
