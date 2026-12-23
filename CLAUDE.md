@@ -33,7 +33,7 @@ mypy src/envault/
 # Dependency audit (CI also audits infra/cdk/requirements-ci.txt)
 pip-audit
 
-# CDK infrastructure, as CI's cdk-synth job runs it (Python 3.12, aws-cdk CLI 2.1113.0),
+# CDK infrastructure, as CI's cdk-synth job runs it (Python 3.12, aws-cdk CLI 2.1149.0),
 # in its own venv: the CDK lock pins differ from requirements/dev.txt
 cd infra/cdk && python -m venv .venv && source .venv/bin/activate
 python -m pip install --require-hashes --only-binary :all: -r requirements-ci.txt

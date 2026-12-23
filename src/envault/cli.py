@@ -1448,11 +1448,8 @@ def migrate(
         ciphertext=_LegacyRoot.of("ciphertext", ciphertext_root or base.parent / "encrypted"),
     )
     with _exit_on_error("Migration error"):
-        try:
-            text = from_path.read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise MigrationError(f"Cannot read {str(from_path)!r} as UTF-8 text: {exc}") from None
-    store = StateStore(table_name=table, region=region)
+        text = _read_text_nofollow(from_path)
+    store = None if dry_run else StateStore(table_name=table, region=region)
     pin = _pinned_version_lookup(bucket, region) if bucket else None
     entries = list(_metadata_lines(text))
     superseded = _superseded_lines(entries, base)
@@ -1482,11 +1479,9 @@ def migrate(
                 continue
             if pin is not None:
                 record.s3_version_id = pin(record.s3_key)
-            if not dry_run:
-                store.put_current_state(record)
-                store.put_event(
+            if store is not None:
+                store.put_migrated_record(
                     record,
-                    operation="ENCRYPT",
                     correlation_id="migrated-from-output-json",
                     audit_ttl_days=audit_ttl_days,
                     principal_arn=caller_arn(region),
@@ -1698,18 +1693,24 @@ def _legacy_header(header: dict[str, Any]) -> tuple[str, str, str, dict[str, str
         message_id = ""
     if not raw_id or not message_id:
         raise MigrationError("the header's message_id is missing or not base64")
-    context = header.get("encryption_context") or {}
+    context = header.get("encryption_context")
     if not isinstance(context, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in context.items()
     ):
         raise MigrationError("encryption_context must be a JSON object of strings")
     # aws-crypto-* keys are the SDK's own (the message's signing key); envault
-    # verifies the application's context.
+    # verifies the application's context. An empty application context would
+    # make decrypt's subset check vacuous, so refuse it here.
+    application = {k: v for k, v in context.items() if not k.startswith("aws-crypto-")}
+    if not application:
+        raise MigrationError(
+            "encryption_context has no application keys; envault would not bind the ciphertext"
+        )
     return (
         algorithm,
         message_id,
         key_arn,
-        {k: v for k, v in context.items() if not k.startswith("aws-crypto-")},
+        application,
     )
 
 
@@ -1727,6 +1728,47 @@ def _decoded_text(value: object, *, plain: Callable[[str], bool]) -> str:
         return base64.b64decode(value, validate=True).decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         return ""
+
+
+def _path_has_symlink_component(path: Path) -> bool:
+    """True if any component of the absolute path is a symlink (lstat, not followed)."""
+    parts = Path(os.path.abspath(path)).parts
+    acc = Path(parts[0])
+    for part in parts[1:]:
+        acc = acc / part
+        try:
+            if acc.is_symlink():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _read_text_nofollow(path: Path) -> str:
+    """Read ``path`` as UTF-8, refusing a symlink in any component.
+
+    ``click.Path(exists=True)`` and ``Path.read_bytes`` follow the last
+    component. The relative-path base for JSON ``input``/``output`` stays the
+    lexical parent of the path the operator typed.
+    """
+    if _path_has_symlink_component(path):
+        raise MigrationError(
+            f"Refusing to read {str(path)!r}: a path component is a symbolic link."
+        )
+    try:
+        fd = open_regular_nofollow(path)
+    except (OSError, EnvaultError) as exc:
+        raise MigrationError(f"Cannot read {str(path)!r} as UTF-8 text: {exc}") from None
+    try:
+        data = os.read(fd, os.fstat(fd).st_size)
+    except OSError as exc:
+        raise MigrationError(f"Cannot read {str(path)!r} as UTF-8 text: {exc}") from None
+    finally:
+        os.close(fd)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MigrationError(f"Cannot read {str(path)!r} as UTF-8 text: {exc}") from None
 
 
 def _open_legacy_plaintext(root: _LegacyRoot, rel: PurePosixPath, raw: str) -> int:
@@ -1925,6 +1967,7 @@ def _rotate_records(
         tmp_pt: Path | None = None
         tmp_enc: Path | None = None
         try:
+            _check_record(record, region=region, allowed_account_ids=account_ids)
             tmp_dl = scratch.file(prefix="envault_dl_", suffix=".encrypted")
             tmp_pt = scratch.file(
                 prefix="envault_pt_",
@@ -1932,8 +1975,6 @@ def _rotate_records(
                 plaintext=True,
             )
             tmp_enc = scratch.file(prefix="envault_enc_", suffix=".encrypted")
-
-            _check_record(record, region=region, allowed_account_ids=account_ids)
             s3.download_file(
                 record.s3_key,
                 tmp_dl,
@@ -2565,6 +2606,33 @@ def _check_record(record: FileRecord, *, region: str, allowed_account_ids: Seque
         raise InvalidS3KeyError(
             f"Refusing to use S3 key {record.s3_key!r}: unknown key scheme "
             f"{record.s3_key_scheme!r}."
+        )
+    _require_stored_context(record)
+
+
+def _require_stored_context(record: FileRecord) -> None:
+    """Refuse a row whose stored encryption context cannot bind the ciphertext.
+
+    ``verify_encryption_context`` is a subset check: an empty map matches any
+    header, and dropping keys from DynamoDB weakens the binding. Envault-written
+    (content-addressed) records always store the four application keys, with
+    ``file_id`` or ``sha256`` equal to the identifier. Migrated (legacy-sync)
+    records copy the aws-encryption-cli context, which is not those four keys,
+    but must still be non-empty.
+    """
+    context = record.encryption_context
+    if not context:
+        raise EncryptionContextMismatchError(expected=context, actual={})
+    if record.s3_key_scheme != S3_KEY_CONTENT_ADDRESSED:
+        return
+    # Keys must be present so a table writer cannot drop AAD bindings. Values
+    # are checked against the ciphertext header by verify_encryption_context.
+    id_key = "file_id" if record.id_scheme == ID_SCHEME_HMAC_SHA256 else "sha256"
+    required = ("purpose", id_key, "file_name", "kms_key_alias")
+    if any(not context.get(key) for key in required):
+        raise EncryptionContextMismatchError(
+            expected={key: context.get(key) or "" for key in required},
+            actual=context,
         )
 
 

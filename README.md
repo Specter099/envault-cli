@@ -605,7 +605,7 @@ rules at synth, that provisions:
 cd infra/cdk
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-npm install -g aws-cdk@2.1113.0      # the CLI version CI uses
+npm install -g aws-cdk@2.1149.0      # the CLI version CI uses (schema 55.x)
 cdk diff                             # an existing stack: see the warning below
 cdk deploy --parameters AlertEmailParam=<alert email address>
 ```
@@ -738,11 +738,8 @@ ruff check src/ tests/ infra/
 ruff format --check src/ tests/ infra/
 mypy src/envault/
 pip-audit
-pip-audit --disable-pip --require-hashes --ignore-vuln GHSA-464c-974j-9xm6 -r infra/cdk/requirements-ci.txt
+pip-audit --disable-pip --require-hashes -r infra/cdk/requirements-ci.txt
 ```
-
-The ignored advisory affects only aws-codebuild's S3 log settings in aws-cdk-lib < 2.253.0; the
-stack defines no CodeBuild project.
 
 After changing a dependency in `pyproject.toml`, regenerate the lock from the repository root
 with uv 0.13 or later (add `--upgrade` to move every package to the newest version the ranges
@@ -754,10 +751,11 @@ uv pip compile pyproject.toml --extra dev --universal --python-version 3.10 --ge
 
 The CDK job uses its own lock, `infra/cdk/requirements-ci.txt` (generated for Python 3.12 on
 Linux from `requirements-dev.txt`, which has its regeneration command), and the aws-cdk CLI
-2.1113.0. The assertion tests in `infra/cdk/tests` are not collected by `pytest tests/unit`:
+2.1149.0 (the first CLI that reads cloud-assembly-schema 55.x produced by aws-cdk-lib
+2.278.0). The assertion tests in `infra/cdk/tests` are not collected by `pytest tests/unit`:
 
 ```bash
-npm install -g aws-cdk@2.1113.0
+npm install -g aws-cdk@2.1149.0
 cd infra/cdk
 python -m venv .venv      # its own venv: the CDK lock's pins differ from requirements/dev.txt
 .venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements-ci.txt
