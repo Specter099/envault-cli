@@ -231,6 +231,27 @@ def test_decrypt_output_with_trailing_slash_must_exist(
     assert [e["operation"] for e in events] == ["ENCRYPT"], "refused before anything was read"
 
 
+def test_decrypt_empty_stored_context_is_refused_before_download(
+    env: dict[str, str], tmp_path: pathlib.Path
+) -> None:
+    """A table writer who cleared the encryption context cannot make decrypt skip AAD."""
+    store = StateStore(table_name=TABLE, region=REGION)
+    [record] = store.list_by_state(ENCRYPTED)
+    boto3.resource("dynamodb", region_name=REGION).Table(TABLE).update_item(
+        Key={"PK": f"FILE#{record.file_id}", "SK": "CURRENT"},
+        UpdateExpression="SET encryption_context = :c",
+        ExpressionAttributeValues={":c": {}},
+    )
+    out = tmp_path / "out.txt"
+    with patch.object(cli_mod.S3Store, "download_file") as download:
+        result = _run(env, "decrypt", "s.txt", "-o", str(out))
+
+    assert result.exit_code == 1, result.output
+    assert "encryption context" in result.output.lower()
+    download.assert_not_called()
+    assert not out.exists()
+
+
 def test_decrypt_output_with_trailing_slash_into_existing_directory(
     env: dict[str, str], tmp_path: pathlib.Path
 ) -> None:

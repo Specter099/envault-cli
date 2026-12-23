@@ -243,6 +243,34 @@ def test_every_alarm_on_ops_topic_matches_the_policy_source_arn(
 
 
 # --------------------------------------------------------------------------- #
+# Bucket hardening                                                            #
+# --------------------------------------------------------------------------- #
+
+
+def test_data_bucket_enforces_bucket_owner_object_ownership(template: dict[str, Any]) -> None:
+    data = resources(template, "AWS::S3::Bucket")[DATA_BUCKET]
+    rules = data["Properties"]["OwnershipControls"]["Rules"]
+    assert rules == [{"ObjectOwnership": "BucketOwnerEnforced"}]
+
+
+def test_data_bucket_denies_put_object_unless_sse_kms(template: dict[str, Any]) -> None:
+    policies = resources(template, "AWS::S3::BucketPolicy")
+    statements = [
+        statement
+        for policy in policies.values()
+        for statement in as_list(policy["Properties"]["PolicyDocument"]["Statement"])
+        if statement.get("Sid") == "DenyUnencryptedObjectUploads"
+    ]
+    assert len(statements) == 1, statements
+    deny = statements[0]
+    assert deny["Effect"] == "Deny"
+    assert as_list(deny["Action"]) == ["s3:PutObject"]
+    assert deny["Condition"] == {
+        "StringNotEqualsIfExists": {"s3:x-amz-server-side-encryption": "aws:kms"}
+    }
+
+
+# --------------------------------------------------------------------------- #
 # L9: bucket names                                                            #
 # --------------------------------------------------------------------------- #
 
@@ -480,6 +508,18 @@ def test_additional_kms_key_arns_never_reach_the_mac_grant(tmp_path: Path) -> No
     _, tpl = synth(tmp_path, {"additional_kms_key_arns": f"{KEY_ARN},{MRK_ARN}"})
     grant = managed_policy_statements(tpl)["KmsFileIdentifiers"]
     assert as_list(grant["Resource"]) == [{"Fn::GetAtt": [ID_KEY, "Arn"]}]
+
+
+def test_user_policy_allows_transact_write_items(template: dict[str, Any]) -> None:
+    """migrate's TransactWriteItems is a distinct IAM action from PutItem."""
+    statement = managed_policy_statements(template)["DynamoDBStateAccess"]
+    actions = as_list(statement["Action"])
+    assert "dynamodb:TransactWriteItems" in actions
+    assert "dynamodb:PutItem" in actions
+    # Underlying Delete/Update stay ungated: a TransactWrite of those would
+    # still need dynamodb:DeleteItem / dynamodb:UpdateItem, which we do not grant.
+    assert "dynamodb:DeleteItem" not in actions
+    assert "dynamodb:UpdateItem" not in actions
 
 
 def test_id_key_needs_no_cdk_nag_waiver(template: dict[str, Any]) -> None:
