@@ -40,7 +40,7 @@ from envault.crypto import (
     encrypt_file,
     sha256_file,
 )
-from envault.exceptions import ChecksumMismatchError, DecryptionError
+from envault.exceptions import ChecksumMismatchError, DecryptionError, EnvaultError
 
 KMS_KEY_ALIAS = "alias/envault-test"
 REGION = "us-east-1"
@@ -478,13 +478,17 @@ def test_decrypt_to_stream_roundtrip():
 
 
 def test_partition_for_region():
-    """Discovery filters must not silently exclude GovCloud or China partitions."""
+    """Discovery filters must not silently exclude GovCloud, China or ISO partitions."""
     from envault.crypto import _partition_for_region
 
     assert _partition_for_region("us-east-1") == "aws"
     assert _partition_for_region("eu-west-2") == "aws"
     assert _partition_for_region("us-gov-west-1") == "aws-us-gov"
     assert _partition_for_region("cn-north-1") == "aws-cn"
+    assert _partition_for_region("us-iso-east-1") == "aws-iso"
+    assert _partition_for_region("us-isob-east-1") == "aws-iso-b"
+    assert _partition_for_region("us-isof-south-1") == "aws-iso-f"
+    assert _partition_for_region("eu-isoe-west-1") == "aws-iso-e"
 
 
 def test_decrypt_missing_ciphertext_cleans_temp(tmp_path: Path) -> None:
@@ -503,6 +507,35 @@ def test_decrypt_missing_ciphertext_cleans_temp(tmp_path: Path) -> None:
 
     assert not output.exists()
     assert list(out_dir.iterdir()) == []
+
+
+def test_verify_encryption_context_refuses_an_empty_expected_map() -> None:
+    from envault.crypto import verify_encryption_context
+    from envault.exceptions import EncryptionContextMismatchError
+
+    with pytest.raises(EncryptionContextMismatchError, match="no application context"):
+        verify_encryption_context({}, {"purpose": "envault-backup"})
+
+
+def test_decrypt_file_refuses_symlink_destination(tmp_path: Path) -> None:
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep me")
+    dest = tmp_path / "out.txt"
+    dest.symlink_to(victim)
+    ciphertext = tmp_path / "in.enc"
+    ciphertext.write_bytes(b"not a ciphertext")
+
+    with pytest.raises(EnvaultError, match="symbolic link"):
+        decrypt_file(
+            input_path=ciphertext,
+            output_path=dest,
+            allowed_account_ids=[MOTO_ACCOUNT_ID],
+        )
+
+    assert victim.read_bytes() == b"keep me"
+    assert dest.is_symlink()
+    assert list(tmp_path.glob("*.part")) == []
+    assert list(tmp_path.glob(".*part")) == []
 
 
 # ---------------------------------------------------------------------------
