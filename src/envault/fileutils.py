@@ -92,11 +92,16 @@ def _zero_fill(path: Path, expected: os.stat_result) -> None:
     except OSError as exc:
         logger.warning("Best-effort overwrite failed for %s: %s", path, exc)
         return
+    write_fd = -1
     try:
         if not _is_sole_link_of(os.fstat(probe), expected):
             logger.warning("Best-effort overwrite skipped for %s: file changed underneath", path)
             return
-        with path.open("r+b", buffering=0) as f:
+        # O_NOFOLLOW again: path.open("r+b") would follow a symlink swapped in
+        # after the probe, and a FIFO would hang the process.
+        write_fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(write_fd, "r+b", buffering=0) as f:
+            write_fd = -1  # ownership transferred; fdopen closes on exit
             st = os.fstat(f.fileno())
             if not _is_sole_link_of(st, expected):
                 logger.warning(
@@ -113,6 +118,8 @@ def _zero_fill(path: Path, expected: os.stat_result) -> None:
     except OSError as exc:
         logger.warning("Best-effort overwrite failed for %s: %s", path, exc)
     finally:
+        if write_fd >= 0:
+            os.close(write_fd)
         os.close(probe)
 
 

@@ -45,6 +45,20 @@ logger = logging.getLogger(__name__)
 
 _CHUNK_SIZE = 65536
 
+
+def _refuse_symlink_destination(path: Path) -> None:
+    """Refuse to publish plaintext through a destination that is a symlink.
+
+    ``os.replace`` replaces the symlink inode; it does not write through. Still
+    refuse: the caller asked to write a regular file, and a swapped-in symlink
+    is not one we created.
+    """
+    if path.is_symlink():
+        raise EnvaultError(
+            f"Refusing to write {os.fspath(path)!r}: destination is a symbolic link."
+        )
+
+
 # Deterministic failures: fail on the first attempt even if a transient error is
 # somewhere in their cause chain.
 _DECRYPT_NEVER: tuple[type[BaseException], ...] = (
@@ -85,9 +99,16 @@ def verify_encryption_context(expected: dict[str, str], actual: dict[str, str]) 
     the header under algorithms with key commitment. Those are legitimate, so
     only application-level keys recorded in DynamoDB are checked.
 
+    An empty ``expected`` would match any header (the check is a subset), so it
+    is refused: a table writer who cleared the stored context must not make
+    decrypt accept a substituted ciphertext.
+
     Raises:
-        EncryptionContextMismatchError: If any expected key is missing or differs.
+        EncryptionContextMismatchError: If ``expected`` is empty, or any expected
+            key is missing or differs.
     """
+    if not expected:
+        raise EncryptionContextMismatchError(expected=expected, actual=actual)
     if any(actual.get(key) != value for key, value in expected.items()):
         raise EncryptionContextMismatchError(expected=expected, actual=actual)
 
@@ -492,7 +513,8 @@ def encrypt_fd(
             hashing_reader = _HashingReader(raw_input)
             try:
                 client = aws_encryption_sdk.EncryptionSDKClient(
-                    commitment_policy=CommitmentPolicy.REQUIRE_ENCRYPT_REQUIRE_DECRYPT
+                    commitment_policy=CommitmentPolicy.REQUIRE_ENCRYPT_REQUIRE_DECRYPT,
+                    max_encrypted_data_keys=1,
                 )
                 key_provider = StrictAwsKmsMasterKeyProvider(
                     key_ids=[key_id],
@@ -806,6 +828,7 @@ def decrypt_file(
     logger.info("Decrypting file", extra={"input": str(input_path)})
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    _refuse_symlink_destination(output_path)
     # mkstemp creates the file 0o600; renamed over output_path only on success.
     tmp_fd, _tmp_name = tempfile.mkstemp(
         dir=output_path.parent, prefix=f".{output_path.name}.", suffix=".part"
@@ -819,20 +842,27 @@ def decrypt_file(
         # raise EBADF and skip cleanup.
         with os.fdopen(tmp_fd, "wb") as out:
             tmp_fd = -1  # ownership transferred; fdopen closes on exit
-            with input_path.open("rb") as encrypted_file:
-                result = decrypt_to_stream(
-                    encrypted_file,
-                    out,
-                    expected_sha256=expected_sha256,
-                    expected_context=expected_context,
-                    region=region,
-                    allowed_account_ids=allowed_account_ids,
-                    retry_transient=False,
-                )
+            in_fd = open_regular_nofollow(input_path)
+            try:
+                with os.fdopen(in_fd, "rb") as encrypted_file:
+                    in_fd = -1
+                    result = decrypt_to_stream(
+                        encrypted_file,
+                        out,
+                        expected_sha256=expected_sha256,
+                        expected_context=expected_context,
+                        region=region,
+                        allowed_account_ids=allowed_account_ids,
+                        retry_transient=False,
+                    )
+            finally:
+                if in_fd >= 0:
+                    os.close(in_fd)
         # Still under its hidden .part name: the plaintext gets the name the
         # caller asked for only once every check has passed.
         if verify_digest is not None:
             _verify_digest(verify_digest, result)
+        _refuse_symlink_destination(output_path)
         os.replace(tmp_path, output_path)
     finally:
         if tmp_fd >= 0:
