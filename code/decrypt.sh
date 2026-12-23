@@ -52,10 +52,23 @@ fi
 
 log "Starting decryption..."
 
+# Discovery partition must match the region's partition (GovCloud, China, ISO).
+# Longest prefixes first so us-isob-/us-isof- are not matched as us-iso-.
+_region="${AWS_DEFAULT_REGION:-${AWS_REGION:-us-east-1}}"
+_partition=aws
+case "$_region" in
+    us-gov-*)  _partition=aws-us-gov ;;
+    cn-*)      _partition=aws-cn ;;
+    us-isob-*) _partition=aws-iso-b ;;
+    us-isof-*) _partition=aws-iso-f ;;
+    us-iso-*)  _partition=aws-iso ;;
+    eu-isoe-*) _partition=aws-iso-e ;;
+esac
+
 # Run decryption. Wrapping keys are passed here (not in decrypt.conf) so the
 # discovery filter can be bound to the account ID loaded from .env.
 if ! aws-encryption-cli @decrypt.conf \
-    --wrapping-keys "discovery=true" "discovery-account=${KMS_ACCOUNT_ID}" "discovery-partition=aws" \
+    --wrapping-keys "discovery=true" "discovery-account=${KMS_ACCOUNT_ID}" "discovery-partition=${_partition}" \
     -i "$INPUT_DIR" -r -o "$OUTPUT_DIR"; then
     log "ERROR: Decryption failed"
     exit 1
