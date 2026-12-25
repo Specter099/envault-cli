@@ -453,6 +453,33 @@ def test_put_current_state_fails_if_already_exists():
 
 
 @mock_aws
+def test_put_migrated_record_writes_current_and_event_together():
+    store = _create_table()
+    record = _make_record()
+    store.put_migrated_record(record, correlation_id="migrated-from-output-json")
+
+    fetched = store.get_current_state(record.file_id)
+    assert fetched is not None
+    events = store.list_events_for_file(record.file_id)
+    assert len(events) == 1
+    assert events[0]["operation"] == "ENCRYPT"
+    assert events[0]["correlation_id"] == "migrated-from-output-json"
+    assert "current_state" not in events[0]
+    assert events[0]["record_state"] == ENCRYPTED
+
+
+@mock_aws
+def test_put_migrated_record_does_not_overwrite_or_add_a_second_event():
+    store = _create_table()
+    record = _make_record()
+    store.put_migrated_record(record, correlation_id="first")
+    with pytest.raises(StateConflictError):
+        store.put_migrated_record(record, correlation_id="second")
+    events = store.list_events_for_file(record.file_id)
+    assert [e["correlation_id"] for e in events] == ["first"]
+
+
+@mock_aws
 def test_paginate_query_respects_max_items():
     """_paginate_query must stop after max_items even if more results exist."""
     store = _create_table()

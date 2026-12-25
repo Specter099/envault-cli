@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Gitleaks
         uses: zricethezav/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
@@ -32,9 +33,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
 
@@ -64,9 +67,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
 
@@ -81,11 +86,7 @@ jobs:
           # The locked development/CI environment (pip-audit itself is locked).
           pip-audit
           # The CDK toolchain lock used by the cdk-synth job.
-          # GHSA-464c-974j-9xm6: aws-cdk-lib < 2.253.0 inverts the encrypted
-          # flag of aws-codebuild S3LoggingOptions; the envault stack defines no
-          # CodeBuild project. Drop this once aws-cdk-lib is >= 2.253.0.
-          pip-audit --disable-pip --require-hashes --ignore-vuln GHSA-464c-974j-9xm6 \
-            -r infra/cdk/requirements-ci.txt
+          pip-audit --disable-pip --require-hashes -r infra/cdk/requirements-ci.txt
 
   test:
     name: Unit Tests (Python ${{ matrix.python-version }})
@@ -99,9 +100,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -120,7 +123,7 @@ jobs:
 
       - name: Upload coverage report
         if: matrix.python-version == '3.12'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: coverage-report
           path: htmlcov/
@@ -133,15 +136,20 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Install CDK dependencies
         run: |
-          npm install -g aws-cdk@2.1113.0
+          # 2.1149.0 is the first CLI that reads cloud-assembly-schema 55.x
+          # (aws-cdk-lib 2.278.0). 2.1113.0 maxes out at 53.x; 2.1150.0
+          # requires schema >=56, which this library does not produce.
+          npm install -g aws-cdk@2.1149.0
           python -m pip install --require-hashes --only-binary :all: -r infra/cdk/requirements-ci.txt
           python -m pip check
 
