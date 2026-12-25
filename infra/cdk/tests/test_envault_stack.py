@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import fnmatch
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -80,9 +81,17 @@ NAMING_PROPERTIES = ("BucketName", "BucketNamePrefix", "BucketNamespace")
 def synth(outdir: Path, context: dict[str, Any] | None = None) -> tuple[cdk.Stack, dict[str, Any]]:
     """Synthesize the stack like app.py does and return it with its template."""
     app = cdk.App(context=context or {}, outdir=str(outdir))
-    cdk.Aspects.of(app).add(AwsSolutionsChecks())
+    add_nag(app)
     stack = envault_stack.EnvaultStack(app, "EnvaultStack")
+    # cdk-nag 3 validates during app synth and raises on any finding.
+    app.synth()
     return stack, Template.from_stack(stack).to_json()
+
+
+def add_nag(app: cdk.App) -> None:
+    cdk.Validations.of(app).add_plugins(
+        AwsSolutionsChecks(app, write_suppressions_to_cloud_formation=True)
+    )
 
 
 def resources(template: dict[str, Any], type_: str) -> dict[str, dict[str, Any]]:
@@ -543,7 +552,8 @@ def test_id_key_needs_no_cdk_nag_waiver(template: dict[str, Any]) -> None:
     ids=["default", "keep-generated-names", "additional-key-arns"],
 )
 def test_cdk_nag_reports_nothing_unsuppressed(tmp_path: Path, context: dict[str, Any]) -> None:
-    # Equivalent of `cdk synth --strict`: no error or warning annotations.
+    # cdk-nag 3 fails app synth on any unacknowledged error or warning, so a
+    # clean synth means no findings. Annotations from other sources still count.
     stack, _ = synth(tmp_path, context)
     annotations = Annotations.from_stack(stack)
     assert annotations.find_error("*", Match.any_value()) == []
@@ -553,29 +563,28 @@ def test_cdk_nag_reports_nothing_unsuppressed(tmp_path: Path, context: dict[str,
 def test_iam5_suppressions_are_scoped_with_applies_to(template: dict[str, Any]) -> None:
     (policy,) = resources(template, "AWS::IAM::ManagedPolicy").values()
     rules = policy["Metadata"]["cdk_nag"]["rules_to_suppress"]
-    assert {rule["id"] for rule in rules} == {"AwsSolutions-IAM5"}
-    # Without applies_to a suppression waives every IAM5 finding on the policy.
-    assert all(rule.get("applies_to") for rule in rules), rules
-    assert sorted(a for rule in rules for a in rule["applies_to"]) == sorted(
+    # A bare "AwsSolutions-IAM5" would waive every IAM5 finding on the policy;
+    # each acknowledgment must name its finding.
+    assert sorted(rule["id"] for rule in rules) == sorted(
         [
-            f"Resource::<{DATA_BUCKET}.Arn>/encrypted/*",
-            f"Resource::<{STATE_TABLE}.Arn>/index/*",
-            "Resource::*",
+            f"AwsSolutions-IAM5[Resource::<{DATA_BUCKET}.Arn>/encrypted/*]",
+            f"AwsSolutions-IAM5[Resource::<{STATE_TABLE}.Arn>/index/*]",
+            "AwsSolutions-IAM5[Resource::*]",
         ]
     )
 
 
 def test_unexpected_wildcard_in_user_policy_is_reported(tmp_path: Path) -> None:
     app = cdk.App(outdir=str(tmp_path))
-    cdk.Aspects.of(app).add(AwsSolutionsChecks())
+    add_nag(app)
     stack = envault_stack.EnvaultStack(app, "EnvaultStack")
     policy = stack.node.find_child("EnvaultUserPolicy")
     assert isinstance(policy, iam.ManagedPolicy)
     policy.add_statements(
         iam.PolicyStatement(actions=["kms:Decrypt"], resources=["arn:aws:kms:*:*:key/*"])
     )
-    Template.from_stack(stack)
-    errors = Annotations.from_stack(stack).find_error(
-        "*", Match.string_like_regexp(r"AwsSolutions-IAM5\[Resource::arn:aws:kms:\*:\*:key/\*\]")
-    )
-    assert errors, "a wildcard KMS resource must not be covered by the IAM5 suppressions"
+    # The wildcard KMS resource must not be covered by the IAM5 acknowledgments.
+    with pytest.raises(RuntimeError, match="ValidationFailed"):
+        app.synth()
+    report = json.loads((tmp_path / "validation-report.json").read_text())
+    assert "AwsSolutions-IAM5[Resource::arn:aws:kms:*:*:key/*]" in json.dumps(report)
