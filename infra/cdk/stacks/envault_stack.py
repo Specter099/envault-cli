@@ -17,7 +17,6 @@ from aws_cdk import aws_iam as iam
 from aws_cdk import aws_kms as kms
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_sns as sns
-from cdk_nag import NagPackSuppression, NagSuppressions
 from constructs import Construct
 
 #: Every CloudWatch alarm that notifies the ops topic is named with this prefix.
@@ -490,45 +489,38 @@ class EnvaultStack(Stack):
         # ------------------------------------------------------------------ #
         # cdk-nag suppressions for scoped wildcards                            #
         # ------------------------------------------------------------------ #
-        # NagPackSuppression objects, not dicts: with a plain dict the
-        # snake_case "applies_to" key never reached cdk-nag, so each entry
-        # waived every IAM5 finding on the policy, including any new wildcard.
-        # applies_to must name the resources' CloudFormation logical IDs,
-        # which is how cdk-nag spells the finding.
+        # Each acknowledgment names one finding, AwsSolutions-IAM5[<finding>]:
+        # a bare AwsSolutions-IAM5 would waive every IAM5 finding on the
+        # policy, including any new wildcard. The finding names the
+        # resources' CloudFormation logical IDs, as cdk-nag spells them.
         bucket_logical_id = self.get_logical_id(_cfn_element(bucket))
         table_logical_id = self.get_logical_id(_cfn_element(table))
-        NagSuppressions.add_resource_suppressions(
-            policy,
-            [
-                NagPackSuppression(
-                    id="AwsSolutions-IAM5",
-                    reason=(
-                        "S3 object-level actions require a key prefix wildcard."
-                        " Access is scoped to encrypted/* on the single envault"
-                        " bucket — the CLI never lists or reads other prefixes."
-                    ),
-                    applies_to=[f"Resource::<{bucket_logical_id}.Arn>/encrypted/*"],
+        cdk.Validations.of(policy).acknowledge(
+            cdk.Acknowledgment(
+                id=f"AwsSolutions-IAM5[Resource::<{bucket_logical_id}.Arn>/encrypted/*]",
+                reason=(
+                    "S3 object-level actions require a key prefix wildcard."
+                    " Access is scoped to encrypted/* on the single envault"
+                    " bucket — the CLI never lists or reads other prefixes."
                 ),
-                NagPackSuppression(
-                    id="AwsSolutions-IAM5",
-                    reason=(
-                        "DynamoDB GSI queries require table/index/* wildcard."
-                        " Access is scoped to the single envault table and"
-                        " only allows PutItem/GetItem/Query."
-                    ),
-                    applies_to=[f"Resource::<{table_logical_id}.Arn>/index/*"],
+            ),
+            cdk.Acknowledgment(
+                id=f"AwsSolutions-IAM5[Resource::<{table_logical_id}.Arn>/index/*]",
+                reason=(
+                    "DynamoDB GSI queries require table/index/* wildcard."
+                    " Access is scoped to the single envault table and"
+                    " only allows PutItem/GetItem/Query."
                 ),
-                NagPackSuppression(
-                    id="AwsSolutions-IAM5",
-                    reason=(
-                        "sts:GetCallerIdentity does not support resource-level"
-                        " authorization; Resource * is required by the API."
-                        " Used only to attribute audit events to the caller."
-                        " This is the only Resource * on the policy."
-                    ),
-                    applies_to=["Resource::*"],
+            ),
+            cdk.Acknowledgment(
+                id="AwsSolutions-IAM5[Resource::*]",
+                reason=(
+                    "sts:GetCallerIdentity does not support resource-level"
+                    " authorization; Resource * is required by the API."
+                    " Used only to attribute audit events to the caller."
+                    " This is the only Resource * on the policy."
                 ),
-            ],
+            ),
         )
 
         # ------------------------------------------------------------------ #
