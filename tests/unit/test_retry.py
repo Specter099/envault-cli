@@ -164,6 +164,7 @@ def test_aws_retry_does_not_retry_deterministic_client_errors(
         ("ThrottlingException", 400),
         ("Throttling", 400),
         ("ProvisionedThroughputExceededException", 400),
+        ("TransactionCanceledException", 400),
         ("RequestLimitExceeded", 400),
         ("TooManyRequestsException", 429),
         ("SlowDown", 503),

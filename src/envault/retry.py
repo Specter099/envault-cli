@@ -44,6 +44,10 @@ THROTTLING_ERROR_CODES: frozenset[str] = frozenset(
         "TooManyRequestsException",
         "ProvisionedThroughputExceededException",
         "TransactionInProgressException",
+        # TransactWriteItems: top-level code when an item is throttled or
+        # conflicts. migrate's handler turns ConditionalCheckFailed into
+        # StateConflictError (never retried) before this list is consulted.
+        "TransactionCanceledException",
         "RequestLimitExceeded",
         "BandwidthLimitExceeded",
         "LimitExceededException",

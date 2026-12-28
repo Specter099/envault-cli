@@ -1,16 +1,45 @@
 # Security Audit — envault-cli
 
-**Review:** 2026-12-21 weekly audit of `main` @ `922a4a7` (0.3.0 + #135)
-**Remediated:** this PR (re-lands 2026-11-30 #138, 2026-12-07 #141, and 2026-12-14 #143,
-plus TransactWriteItems on the user policy and legacy-script SSE-KMS / partition fixes)
-**Full record:** [docs/reviews/2026-12-21-weekly-security-audit.md](docs/reviews/2026-12-21-weekly-security-audit.md)
-**Previous weekly:** [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md)
+**Review:** 2026-12-28 weekly audit of `main` @ `18f7e56` (0.3.0 + #148 + Dependabot)
+**Remediated:** this PR (partition-aware IAM hostnames, TransactWriteItems on DynamoDB
+alarms, retry of canceled migrate transacts)
+**Full record:** [docs/reviews/2026-12-28-weekly-security-audit.md](docs/reviews/2026-12-28-weekly-security-audit.md)
+**Previous weekly:** [docs/reviews/2026-12-21-weekly-security-audit.md](docs/reviews/2026-12-21-weekly-security-audit.md)
 **Previous full review:** 2026-11-14 / 0.3.0, [below](#previous-review-2026-11-14--030) and
 [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md)
 
 ---
 
-## Weekly (2026-12-21)
+## Weekly (2026-12-28)
+
+Static review of application code, CDK, CI, pre-commit, legacy `code/`, and manifests.
+No Critical or High. `main` moved from `922a4a7` to `18f7e56`: #148 landed last week's
+remediations; cdk-nag 3.1.0, aws-cdk-lib 2.279.0, python-dateutil 3.0.0, and Action
+SHA bumps followed. CI on that commit is green. This weekly closes leftovers of
+W-L1 / W-M13 (partition-unaware IAM hostnames, DynamoDB alarms and retry that still
+ignored `TransactWriteItems`). 0.2.0 weekly drafts #110–#130 were **not** re-landed.
+
+| ID | Severity | Finding | Status |
+|----|----------|---------|--------|
+| W-L9 | Low | `kms:ViaService` and CloudWatch principals hardcoded commercial DNS | Fixed |
+| W-L10 | Low | DynamoDB alarms omitted `TransactWriteItems` (migrate) | Fixed |
+| W-L11 | Low | migrate did not retry `TransactionCanceledException` | Fixed |
+| W-I3 | Info | IAM5 DynamoDB acknowledgment omitted `TransactWriteItems` | Fixed |
+| W-I2 | Info | Python 3.10 is past end of life; CI still tests it | Documented |
+
+Residuals unchanged: `exec` inherits AWS credentials (H-C, accepted); L2 `kms.Key` root
+`kms:*` (M-B; do not switch live keys to `CfnKey`); GSI `ALL`; access-logs S3-managed SSE
+and ObjectWriter (log-delivery ACL); no MFA Delete; client-side audit (L8); legacy SHA-256
+rows; GenerateMac/VerifyMac oracles; name lookups trust the table; Python 3.10 EOL (W-I2)
+and its filelock 4.1.0 pin; W-M7 requires SSE-KMS but not a specific key id (clients send
+aliases).
+
+**Counts.** This week: 0 Critical, 0 High, 0 Medium, 3 Low, 2 Info. After this PR:
+4 fixed, 1 documented (W-I2). Earlier open residuals: unchanged.
+
+---
+
+## Previous weekly (2026-12-21)
 
 Static review of application code, CDK, CI, pre-commit, legacy `code/`, and manifests.
 No Critical or High. `main` is still `922a4a7`. Last three weeklies (#138, #141, #143)
@@ -61,19 +90,19 @@ aliases).
 ## Previous weekly (2026-12-14)
 
 Full record: [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md).
-Its remediations are in this PR. W-M3 was incomplete without W-M13
+Its remediations landed in #148. W-M3 was incomplete without W-M13
 (`dynamodb:TransactWriteItems` on the user policy).
 
 ## Previous weekly (2026-12-07)
 
 Full record: [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md).
-Its remediations are in this PR. W-M10 (schema 55.7.0 pin) was necessary but not sufficient:
+Its remediations landed in #148. W-M10 (schema 55.7.0 pin) was necessary but not sufficient:
 synth still needed CLI 2.1149.0 (W-M11).
 
 ## Previous weekly (2026-11-30)
 
 Full record: [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md).
-Its remediations are in this PR (they could not land while cdk-synth was red).
+Its remediations landed in #148 (they could not land while cdk-synth was red).
 
 ---
 
@@ -231,11 +260,13 @@ reachable from the review environment); each is listed with the finding it affec
 
 - **cdk-nag suppression defect (found and fixed).** The three AwsSolutions-IAM5 suppressions were
   plain dicts whose `applies_to` key never reached cdk-nag, so each waived every IAM5 finding on
-  the user policy; a wildcard KMS ARN (L10) passed synth because of it. They are now scoped
-  `NagPackSuppression` objects naming the resources' logical IDs (`1022453`). Any new IAM
-  wildcard needs its own scoped suppression.
+  the user policy; a wildcard KMS ARN (L10) passed synth because of it. They were scoped
+  `NagPackSuppression` objects naming the resources' logical IDs (`1022453`). cdk-nag 3.1.0
+  (#133) rewrote them as `cdk.Validations` acknowledgments of the same three finding IDs; a
+  new IAM wildcard still needs its own scoped acknowledgment (the 3.1.0 "acknowledge by base
+  id" feature is not used).
 - **Ignored advisory GHSA-464c-974j-9xm6.** aws-cdk-lib before 2.253.0 inverts the `encrypted`
-  flag of aws-codebuild's `S3LoggingOptions`. The lock is aws-cdk-lib 2.278.0 and the stack
+  flag of aws-codebuild's `S3LoggingOptions`. The lock is aws-cdk-lib 2.279.0 and the stack
   defines no CodeBuild project. The 2026-11-30 weekly dropped the pip-audit ignore (W-I1).
 - **pip-audit residuals, development and CI only.** CI audits the locked environment on Python
   3.12, where it is clean. On 3.10 the lock pins filelock 4.1.0, with advisories fixed only in
@@ -265,8 +296,11 @@ reachable from the review environment); each is listed with the finding it affec
 
 ## Prior reports
 
-- [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md) — this week's weekly audit
-- [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md) — previous weekly audit
+- [docs/reviews/2026-12-28-weekly-security-audit.md](docs/reviews/2026-12-28-weekly-security-audit.md) — this week's weekly audit
+- [docs/reviews/2026-12-21-weekly-security-audit.md](docs/reviews/2026-12-21-weekly-security-audit.md) — previous weekly
+- [docs/reviews/2026-12-14-weekly-security-audit.md](docs/reviews/2026-12-14-weekly-security-audit.md) — previous weekly
+- [docs/reviews/2026-12-07-weekly-security-audit.md](docs/reviews/2026-12-07-weekly-security-audit.md) — previous weekly
+- [docs/reviews/2026-11-30-weekly-security-audit.md](docs/reviews/2026-11-30-weekly-security-audit.md) — previous weekly
 - [docs/reviews/2026-11-14-security-review.md](docs/reviews/2026-11-14-security-review.md) — 0.3.0 review in full
 - [docs/reviews/2026-09-21-weekly-security-audit.md](docs/reviews/2026-09-21-weekly-security-audit.md) — previous weekly
 - [docs/reviews/2026-07-26-deep-review.md](docs/reviews/2026-07-26-deep-review.md) — state-machine findings (mostly fixed in 0.2.0)

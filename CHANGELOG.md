@@ -46,6 +46,13 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   matching the data-bucket deny of unencrypted PutObject (W-L7).
 - Legacy `code/decrypt.sh` sets the discovery partition from the AWS region (GovCloud,
   China, ISO), matching the Python CLI (W-L8).
+- IAM `kms:ViaService` and the CloudWatch alarm principal use the stack partition's
+  DNS suffix (`AWS::URLSuffix`) instead of commercial `amazonaws.com` (W-L9).
+- DynamoDB throttle and system-error alarms include `TransactWriteItems`, the API
+  migrate uses after W-M13 (W-L10).
+- `TransactionCanceledException` is retried as throttling, so a canceled migrate
+  transact is not a first-attempt failure (W-L11). ConditionalCheckFailed on an
+  existing CURRENT row is still `StateConflictError` and is not retried.
 
 ## [0.3.0] - 2026-11-16
 
