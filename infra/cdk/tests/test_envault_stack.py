@@ -119,6 +119,17 @@ def render(value: Any) -> str:
         if fn == "Fn::Join":
             separator, parts = arg
             return separator.join(render(part) for part in parts)
+        if fn == "Fn::Sub":
+            if isinstance(arg, str):
+                text = arg
+                mapping: dict[str, Any] = {}
+            else:
+                text, mapping = arg
+            for key, subst in mapping.items():
+                text = text.replace("${" + key + "}", render(subst))
+            for key, subst in PSEUDO_PARAMETERS.items():
+                text = text.replace("${" + key + "}", subst)
+            return text
     raise AssertionError(f"cannot render {value!r}")
 
 
@@ -128,7 +139,34 @@ def managed_policy_statements(template: dict[str, Any]) -> dict[str, dict[str, A
 
 
 def cloudwatch_statements(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [s for s in statements if s.get("Principal") == {"Service": CLOUDWATCH}]
+    """Statements whose principal is CloudWatch in this partition (URL suffix token)."""
+    matched: list[dict[str, Any]] = []
+    for statement in statements:
+        principal = statement.get("Principal")
+        if not isinstance(principal, dict) or "Service" not in principal:
+            continue
+        if render(principal["Service"]) == CLOUDWATCH:
+            matched.append(statement)
+    return matched
+
+
+def dynamo_alarm_operations(template: dict[str, Any], alarm_name: str) -> set[str]:
+    """Operation dimension values on a DynamoDB alarm (simple or math-expression)."""
+    alarms = resources(template, "AWS::CloudWatch::Alarm")
+    matches = [
+        alarm for alarm in alarms.values() if alarm["Properties"].get("AlarmName") == alarm_name
+    ]
+    assert len(matches) == 1, alarm_name
+    alarm = matches[0]["Properties"]
+    ops: set[str] = set()
+    for dim in alarm.get("Dimensions", []):
+        if dim.get("Name") == "Operation":
+            ops.add(str(dim["Value"]))
+    for metric in alarm.get("Metrics", []):
+        for dim in metric.get("MetricStat", {}).get("Metric", {}).get("Dimensions", []):
+            if dim.get("Name") == "Operation":
+                ops.add(str(dim["Value"]))
+    return ops
 
 
 def assert_alarm_conditions(statement: dict[str, Any]) -> None:
@@ -460,6 +498,9 @@ def test_additional_kms_key_arns_reach_every_kms_statement(tmp_path: Path) -> No
         f"dynamodb.{REGION}.amazonaws.com",
         f"s3.{REGION}.amazonaws.com",
     ]
+    # Commercial DNS must not be hardcoded: China/ISO ViaService hostnames
+    # use AWS::URLSuffix (amazonaws.com.cn, c2s.ic.gov, ...).
+    assert "AWS::URLSuffix" in json.dumps(via)
     assert "Condition" not in statements["KmsDescribeKey"]
 
 
@@ -531,6 +572,36 @@ def test_user_policy_allows_transact_write_items(template: dict[str, Any]) -> No
     assert "dynamodb:UpdateItem" not in actions
 
 
+def test_dynamo_alarms_cover_transact_write_items(template: dict[str, Any]) -> None:
+    """W-L10: migrate writes through TransactWriteItems, not PutItem."""
+    throttle = dynamo_alarm_operations(template, "envault-dynamodb-throttle")
+    errors = dynamo_alarm_operations(template, "envault-dynamodb-system-errors")
+    assert "TransactWriteItems" in throttle
+    assert "PutItem" in throttle
+    assert "TransactWriteItems" in errors
+    assert {"PutItem", "GetItem", "Query"} <= errors
+
+
+def test_kms_via_storage_uses_partition_url_suffix(template: dict[str, Any]) -> None:
+    """W-L9: ViaService hostnames follow the stack partition, not commercial DNS."""
+    via = managed_policy_statements(template)["KmsViaStorageServices"]["Condition"]["StringEquals"][
+        "kms:ViaService"
+    ]
+    assert "AWS::URLSuffix" in json.dumps(via)
+    assert sorted(render(v) for v in as_list(via)) == [
+        f"dynamodb.{REGION}.amazonaws.com",
+        f"s3.{REGION}.amazonaws.com",
+    ]
+
+
+def test_cloudwatch_principal_uses_partition_url_suffix(template: dict[str, Any]) -> None:
+    """W-L9: alarm publisher is cloudwatch.<URL suffix>, not a commercial hostname."""
+    (policy,) = resources(template, "AWS::SNS::TopicPolicy").values()
+    (allow,) = cloudwatch_statements(policy["Properties"]["PolicyDocument"]["Statement"])
+    assert "AWS::URLSuffix" in json.dumps(allow["Principal"])
+    assert render(allow["Principal"]["Service"]) == CLOUDWATCH
+
+
 def test_id_key_needs_no_cdk_nag_waiver(template: dict[str, Any]) -> None:
     """cdk-nag's KMS5 (rotation) covers symmetric keys only: nothing is suppressed for it."""
     key = resources(template, "AWS::KMS::Key")[ID_KEY]
@@ -572,6 +643,8 @@ def test_iam5_suppressions_are_scoped_with_applies_to(template: dict[str, Any]) 
             "AwsSolutions-IAM5[Resource::*]",
         ]
     )
+    dynamo = next(rule for rule in rules if f"<{STATE_TABLE}.Arn>/index/*" in rule["id"])
+    assert "TransactWriteItems" in dynamo["reason"]
 
 
 def test_unexpected_wildcard_in_user_policy_is_reported(tmp_path: Path) -> None:

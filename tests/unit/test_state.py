@@ -480,6 +480,43 @@ def test_put_migrated_record_does_not_overwrite_or_add_a_second_event():
 
 
 @mock_aws
+def test_put_migrated_record_retries_throttled_transact(
+    no_retry_sleep: list[float],
+) -> None:
+    """W-L11: TransactionCanceledException from a throttled transact is retried."""
+    store = _create_table()
+    record = _make_record()
+    throttled = ClientError(
+        {
+            "Error": {"Code": "TransactionCanceledException", "Message": "throttled"},
+            "CancellationReasons": [
+                {"Code": "ThrottlingError"},
+                {"Code": "None"},
+            ],
+            "ResponseMetadata": {"HTTPStatusCode": 400},
+        },
+        "TransactWriteItems",
+    )
+    real = store._table.meta.client.transact_write_items
+    calls = {"n": 0}
+
+    def flaky(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise throttled
+        return real(**kwargs)
+
+    with patch.object(store._table.meta.client, "transact_write_items", side_effect=flaky):
+        store.put_migrated_record(record, correlation_id="retry-transact")
+    assert calls["n"] == 2
+    assert no_retry_sleep == [1]
+    fetched = store.get_current_state(record.file_id)
+    assert fetched is not None
+    events = store.list_events_for_file(record.file_id)
+    assert [e["correlation_id"] for e in events] == ["retry-transact"]
+
+
+@mock_aws
 def test_paginate_query_respects_max_items():
     """_paginate_query must stop after max_items even if more results exist."""
     store = _create_table()

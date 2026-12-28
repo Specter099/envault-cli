@@ -434,9 +434,13 @@ class EnvaultStack(Stack):
                     resources=kms_key_arns,
                     conditions={
                         "StringEquals": {
+                            # Partition DNS suffix: amazonaws.com, amazonaws.com.cn,
+                            # or an ISO suffix. A commercial hostname in China or
+                            # ISO never matches ViaService, so SSE-KMS Put/Get
+                            # would be denied and operators would widen the policy.
                             "kms:ViaService": [
-                                f"s3.{self.region}.amazonaws.com",
-                                f"dynamodb.{self.region}.amazonaws.com",
+                                f"s3.{self.region}.{self.url_suffix}",
+                                f"dynamodb.{self.region}.{self.url_suffix}",
                             ]
                         }
                     },
@@ -509,7 +513,7 @@ class EnvaultStack(Stack):
                 reason=(
                     "DynamoDB GSI queries require table/index/* wildcard."
                     " Access is scoped to the single envault table and"
-                    " only allows PutItem/GetItem/Query."
+                    " only allows PutItem, TransactWriteItems, GetItem, and Query."
                 ),
             ),
             cdk.Acknowledgment(
@@ -545,7 +549,7 @@ class EnvaultStack(Stack):
         # Confused-deputy guard: only CloudWatch alarms in this account whose
         # names start with ALARM_NAME_PREFIX may publish. It is on the topic
         # policy below.
-        alarm_publisher = iam.ServicePrincipal("cloudwatch.amazonaws.com")
+        alarm_publisher = iam.ServicePrincipal(f"cloudwatch.{self.url_suffix}")
         alarm_publisher_conditions = {
             "StringEquals": {"aws:SourceAccount": self.account},
             "ArnLike": {
@@ -591,8 +595,18 @@ class EnvaultStack(Stack):
             )
         )
 
-        # DynamoDB throttle alarm
-        table.metric_throttled_requests_for_operation("PutItem").create_alarm(
+        # DynamoDB throttle alarm — PutItem (encrypt/decrypt/exec/rotate-key)
+        # and TransactWriteItems (migrate). A math expression stays within
+        # CloudWatch's 10-metric alarm limit.
+        throttle_metrics: dict[str, cloudwatch.IMetric] = {}
+        for op in ("PutItem", "TransactWriteItems"):
+            throttle_metrics[op.lower()] = table.metric_throttled_requests_for_operation(op)
+        cloudwatch.MathExpression(
+            expression=" + ".join(throttle_metrics.keys()),
+            using_metrics=throttle_metrics,
+            label="DynamoDB ThrottledRequests (envault writes)",
+            period=Duration.minutes(5),
+        ).create_alarm(
             self,
             "DynamoThrottleAlarm",
             alarm_name=f"{ALARM_NAME_PREFIX}dynamodb-throttle",
@@ -602,11 +616,10 @@ class EnvaultStack(Stack):
             treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
         ).add_alarm_action(cw_actions.SnsAction(ops_topic))
 
-        # DynamoDB system errors — use a math expression over the three
-        # operations envault actually calls to stay within the 10-metric
-        # alarm limit imposed by CloudWatch.
+        # DynamoDB system errors — math expression over the operations envault
+        # actually calls, to stay within the 10-metric alarm limit.
         sys_err_metrics: dict[str, cloudwatch.IMetric] = {}
-        for op in ("PutItem", "GetItem", "Query"):
+        for op in ("PutItem", "GetItem", "Query", "TransactWriteItems"):
             sys_err_metrics[op.lower()] = cloudwatch.Metric(
                 namespace="AWS/DynamoDB",
                 metric_name="SystemErrors",
