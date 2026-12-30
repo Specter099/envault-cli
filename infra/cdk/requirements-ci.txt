@@ -6,9 +6,9 @@ attrs==26.1.0 \
     # via
     #   cattrs
     #   jsii
-aws-cdk-asset-awscli-v1==2.2.298 \
-    --hash=sha256:60c7746d4541318557201a5875a63a1bb902eea8438546496a86b29f236d7556 \
-    --hash=sha256:cc7a9eeedf1478193dafb3e69c3466e26e63f5b0d0a44bc1a70dd65193d432bd
+aws-cdk-asset-awscli-v1==2.2.299 \
+    --hash=sha256:701404944e6dd95879acede2f9189c61d8ff73dffd9632e01b77a1e3f7abee67 \
+    --hash=sha256:f5e569103ac5c692ef96291994dae33827ff002a8298e925411280a869867d44
     # via aws-cdk-lib
 aws-cdk-asset-node-proxy-agent-v6==2.1.3 \
     --hash=sha256:1724285cb3ab50494f4c641c236d0e57d1f2da82bda71d15585a203dc0e75516 \
@@ -43,9 +43,9 @@ iniconfig==2.3.1 \
     --hash=sha256:67f4b9c50da0dedf52af349e7749a80a9057a5031199791b906c3bb3ae878960 \
     --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
     # via pytest
-jsii==1.144.0 \
-    --hash=sha256:ac495842fd9ae80d91c295efddcf7e7a6c9ed4869dc1f29b8a4c767e6a75b84f \
-    --hash=sha256:d2a9e49c91d7ea83f1e208e53da9d1f43d5b787dcbec7792d5a04e0a6e0b33d8
+jsii==1.145.0 \
+    --hash=sha256:25bdb9eb2574d3f28af0a709a8a867b01210907d3877d95acbb15c7e9505cf51 \
+    --hash=sha256:7571678a147b0b0ef39ec7445726131410c269e678823c7b64ebf1968ae1234f
     # via
     #   aws-cdk-asset-awscli-v1
     #   aws-cdk-asset-node-proxy-agent-v6
@@ -72,9 +72,9 @@ publication==0.0.3 \
     #   cdk-nag
     #   constructs
     #   jsii
-pygments==2.21.0 \
-    --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
-    --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
+pygments==2.21.1 \
+    --hash=sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6 \
+    --hash=sha256:53c6f74de0141a082ac434e208b3f467b4698804b75b40e5e1570f331b04243d
     # via pytest
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
